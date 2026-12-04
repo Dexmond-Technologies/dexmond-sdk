@@ -27,11 +27,11 @@ jobs:
           node --check bin/dexmond.mjs
           npm pack --dry-run
 
-      - name: Verify @dexmond/mcp-server
-        working-directory: packages/mcp-server
+      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (22 tools)
         run: |
-          node --check index.mjs
-          npm pack --dry-run
+          node --check packages/mcp-server/index.mjs
+          (cd packages/mcp-server && npm pack --dry-run)
+          node scripts/test_mcp_stdio.mjs
 
       - name: Verify actions/dexmond-gate
         working-directory: actions/dexmond-gate

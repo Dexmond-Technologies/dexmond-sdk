@@ -1,25 +1,41 @@
 {
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
   "name": "com.dexmond/dexmond-mcp",
-  "title": "Dexmond Commercial API MCP Server (22 Security, Crypto, Malware, Compliance & Intel Tools)",
-  "description": "Zero-dependency official MCP server exposing 22 live European zero-trust tools: Dexmond Shield DLP & Prompt Firewall, CypherNight AES-256-GCM/Ed25519/Archive/Stego forensics, MIE V1.0 Malware Inspection, Android ProLab APK Audit, SQL-Alpha RLS Audit, Project Elysium Orbital Decay, Agent Law EU GDPR/AI Act, Sentinel 2.0 Firewall Compiler, Analysis-Only IntelliDex & PolyClaw, Orbital & Global Risk Intel, and Zero-Leak AI.",
-  "version": "2.0.0",
-  "homepage": "https://dexmond.com/api-docs.html",
+  "title": "Dexmond Commercial API MCP Server (22 Security, Malware, SQL/RLS & Compliance Tools)",
+  "description": "Zero-dependency official MCP server exposing 22 EU-hosted zero-payload-persistence tools: Dexmond Shield DLP v2 (62 detectors + Shannon entropy) & Prompt Guard v2, MIE V1.0 (29,700+ live malware IOCs + static scan), Android ProLab APK Audit, SQL-Alpha RLS Audit, Agent Law EU GDPR/AI Act, CypherNight Crypto/Forensics, Sentinel 2.0 Firewall Compiler, Project Elysium Orbital Decay, Orbital/Global Risk Intel & Zero-Leak AI.",
+  "version": "2.0.1",
+  "homepage": "https://dexmond.com/integrations.html",
+  "repository": {
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk",
+    "source": "github",
+    "subfolder": "packages/mcp-server"
+  },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@dexmond/mcp-server",
+      "version": "2.0.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "DEXMOND_API_KEY",
+          "description": "Dexmond dx_live_... API key from https://dexmond.com/dashboard.html#developer (250 free starter credits included)",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "DEXMOND_API_URL",
+          "description": "Optional gateway override (default: https://dexmond.com/api/v1/commerce.php)",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ],
   "pricing": "https://dexmond.com/pricing.html",
   "trustCenter": "https://dexmond.com/security-trust.html",
   "license": "MIT",
-  "runtime": "node>=18",
-  "transport": "stdio",
-  "command": "node",
-  "args": ["index.mjs"],
-  "env": {
-    "DEXMOND_API_KEY": {
-      "required": true,
-      "description": "Customer dx_live_... API key from https://dexmond.com/dashboard.html#developer (250 free starter credits included)"
-    },
-    "DEXMOND_API_URL": {
-      "required": false,
-      "default": "https://dexmond.com/api/v1/commerce.php"
-    }
-  },
   "toolCount": 22
 }

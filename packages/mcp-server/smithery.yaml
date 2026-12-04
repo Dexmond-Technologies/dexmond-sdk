@@ -1,4 +1,4 @@
-# Smithery / MCP Directory Manifest for Dexmond MCP Server v2.0
+# Smithery / MCP Directory Manifest for @dexmond/mcp-server v2.0.1
 startCommand:
   type: stdio
   configSchema:
@@ -16,8 +16,8 @@ startCommand:
         description: "Dexmond Commercial Gateway URL"
   commandFunction: |-
     (config) => ({
-      command: 'node',
-      args: ['index.mjs'],
+      command: 'npx',
+      args: ['-y', '@dexmond/mcp-server'],
       env: {
         DEXMOND_API_KEY: config.dexmondApiKey,
         DEXMOND_API_URL: config.dexmondApiUrl || 'https://dexmond.com/api/v1/commerce.php'
