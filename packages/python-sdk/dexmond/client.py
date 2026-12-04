@@ -1,0 +1,268 @@
+"""Official zero-dependency Python SDK for the Dexmond Commercial API Platform v3.1."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional
+
+
+class DexmondAPIError(Exception):
+    def __init__(self, message: str, status: int = 0, payload: Any = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.payload = payload
+
+
+class _Namespace:
+    def __init__(self, client: "DexmondClient", service: str) -> None:
+        self._client = client
+        self._service = service
+
+    def _call(
+        self,
+        operation: str,
+        payload: Optional[Dict[str, Any]] = None,
+        units: int = 1,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._client.call(
+            self._service,
+            operation,
+            payload or {},
+            units=units,
+            idempotency_key=idempotency_key,
+        )
+
+
+class ShieldAPI(_Namespace):
+    def dlp_scan(self, text: str, include_pii: bool = True, redact: bool = True) -> Dict[str, Any]:
+        return self._call("dlp_scan", {"text": text, "include_pii": include_pii, "redact": redact})
+
+    def dlp_batch(self, items: List[Any], include_pii: bool = True, redact: bool = True) -> Dict[str, Any]:
+        return self._call(
+            "dlp_batch",
+            {"items": items, "include_pii": include_pii, "redact": redact},
+            units=max(1, min(50, len(items))),
+        )
+
+    def prompt_guard(self, text: str, deep_scan: bool = False) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"text": text}
+        if deep_scan:
+            body["deep_scan"] = True
+        return self._call("prompt_guard", body)
+
+    def artifact_inspect(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self._call("artifact_inspect", payload)
+
+    def domain_audit(self, domain: str) -> Dict[str, Any]:
+        return self._call("domain_audit", {"domain": domain})
+
+
+class CypherNightAPI(_Namespace):
+    def encrypt(self, plaintext: str, passphrase: str, aad: str = "") -> Dict[str, Any]:
+        return self._call("encrypt", {"plaintext": plaintext, "passphrase": passphrase, "aad": aad})
+
+    def decrypt(self, envelope: Dict[str, Any], passphrase: str, aad: str = "") -> Dict[str, Any]:
+        return self._call("decrypt", {"envelope": envelope, "passphrase": passphrase, "aad": aad})
+
+    def sign(self, message: str, secret_key_base64: Optional[str] = None) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"message": message}
+        if secret_key_base64:
+            body["secret_key_base64"] = secret_key_base64
+        return self._call("sign", body)
+
+    def verify(self, message: str, public_key_base64: str, signature_base64: str) -> Dict[str, Any]:
+        return self._call(
+            "verify",
+            {"message": message, "public_key_base64": public_key_base64, "signature_base64": signature_base64},
+        )
+
+    def archive_inspect(self, content_base64: str, filename: str = "archive.zip") -> Dict[str, Any]:
+        return self._call("archive_inspect", {"content_base64": content_base64, "filename": filename})
+
+    def stego_detect(self, content_base64: str) -> Dict[str, Any]:
+        return self._call("stego_detect", {"content_base64": content_base64})
+
+
+class MieAPI(_Namespace):
+    def scan_static(
+        self,
+        *,
+        text: Optional[str] = None,
+        content_base64: Optional[str] = None,
+        filename: str = "sample.bin",
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"filename": filename}
+        if text is not None:
+            body["text"] = text
+        if content_base64 is not None:
+            body["content_base64"] = content_base64
+        return self._call("scan_static", body)
+
+    def hash_reputation(self, digest: str) -> Dict[str, Any]:
+        return self._call("hash_reputation", {"hash": digest})
+
+    def hash_batch(self, hashes: List[str]) -> Dict[str, Any]:
+        units = max(1, (min(100, len(hashes)) + 9) // 10)
+        return self._call("hash_batch", {"hashes": hashes}, units=units)
+
+    def deep_scan(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        return self._call("deep_scan", payload)
+
+
+class DexmondClient:
+    """Zero-dependency client for https://dexmond.com/api/v1/commerce.php."""
+
+    def __init__(
+        self,
+        api_key: Optional[str] = None,
+        base_url: Optional[str] = None,
+        timeout: float = 30.0,
+        max_retries: int = 2,
+    ) -> None:
+        self.api_key = api_key if api_key is not None else os.environ.get("DEXMOND_API_KEY", "")
+        self.base_url = (base_url or os.environ.get("DEXMOND_API_BASE") or "https://dexmond.com").rstrip("/")
+        self.timeout = timeout
+        self.max_retries = max_retries
+
+        self.shield = ShieldAPI(self, "shield")
+        self.cyphernight = CypherNightAPI(self, "cyphernight")
+        self.mie = MieAPI(self, "mie")
+
+    def status(self) -> Dict[str, Any]:
+        req = urllib.request.Request(f"{self.base_url}/api/status.php", method="GET")
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def demo(self, demo_op: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """Run a zero-signup public demo operation against /api/demo.php (rate-limited)."""
+        data = json.dumps({"demo": demo_op, "input": payload}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self.base_url}/api/demo.php",
+            data=data,
+            headers={"Content-Type": "application/json", "User-Agent": "dexmond-sdk-python/3.2.1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def prompt_guard(self, text: str, deep_scan: bool = False) -> Dict[str, Any]:
+        return self.shield.prompt_guard(text, deep_scan=deep_scan)
+
+    def dlp_scan(self, text: str, include_pii: bool = True, redact: bool = True) -> Dict[str, Any]:
+        return self.shield.dlp_scan(text, include_pii=include_pii, redact=redact)
+
+    def echo(self) -> Dict[str, Any]:
+        return self.call("gateway", "echo", {})
+
+    def catalog(self) -> Dict[str, Any]:
+        return self.call("catalog", "specs", {})
+
+    def prolab_apk_inspect(self, content_base64: str) -> Dict[str, Any]:
+        return self.call("prolab", "apk_inspect", {"content_base64": content_base64})
+
+    def sqlalpha_audit(self, sql: str) -> Dict[str, Any]:
+        return self.call("sqlalpha", "audit", {"sql": sql})
+
+    def sqlalpha_generate(self, question: str, schema_ddl: str = "", dialect: str = "postgresql") -> Dict[str, Any]:
+        return self.call("sqlalpha", "generate", {"question": question, "schema_ddl": schema_ddl, "dialect": dialect})
+
+    def elysium_decay_forecast(self, **kwargs: Any) -> Dict[str, Any]:
+        return self.call("elysium", "decay_forecast", kwargs)
+
+    def law_gdpr_screen(self, text: str, mode: str = "deterministic") -> Dict[str, Any]:
+        payload: Dict[str, Any] = {"text": text}
+        if mode != "deterministic":
+            payload["mode"] = mode
+        return self.call("law", "gdpr_screen", payload)
+
+    def sentinel_policy_compile(self, rules: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
+        return self.call("sentinel", "policy_compile", {"rules": rules, **kwargs})
+
+    # STRICTLY ANALYSIS-ONLY (no trade execution, not financial advice)
+    def intellidex_analyze(self, prices: List[float], symbol: str = "SERIES", **kwargs: Any) -> Dict[str, Any]:
+        return self.call("intellidex", "analyze", {"symbol": symbol, "prices": prices, **kwargs})
+
+    def polyclaw_analyze(self, outcomes: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
+        return self.call("polyclaw", "analyze", {"outcomes": outcomes, **kwargs})
+
+    def orbital_intel(self, **kwargs: Any) -> Dict[str, Any]:
+        return self.call("intel", "orbital", kwargs)
+
+    def global_risk(self, **kwargs: Any) -> Dict[str, Any]:
+        return self.call("intel", "global_risk", kwargs)
+
+    def shielded_ai(self, prompt: str, **kwargs: Any) -> Dict[str, Any]:
+        return self.call("ai", "shielded_complete", {"prompt": prompt, **kwargs})
+
+    def r3d_verify_domain(self, domain: str, action: str = "challenge") -> Dict[str, Any]:
+        return self.call("r3d", "verify_domain", {"domain": domain, "action": action})
+
+    def r3d_authorized_assessment(self, domain: str, profile: str = "passive_headers_tls", **kwargs: Any) -> Dict[str, Any]:
+        return self.call("r3d", "authorized_assessment", {"domain": domain, "profile": profile, **kwargs})
+
+    def job_get(self, job_id: str) -> Dict[str, Any]:
+        return self._request("GET", f"{self.base_url}/api/v1/jobs.php?id={urllib.parse.quote(job_id)}")
+
+    def call(
+        self,
+        service: str,
+        operation: str,
+        payload: Optional[Dict[str, Any]] = None,
+        units: int = 1,
+        idempotency_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        idem = idempotency_key or f"dxpy-{secrets.token_hex(12)}"
+        body = {"service": service, "operation": operation, "units": units, "input": payload or {}}
+        return self._request(
+            "POST",
+            f"{self.base_url}/api/v1/commerce.php",
+            body=body,
+            extra_headers={"Idempotency-Key": idem},
+        )
+
+    def _request(
+        self,
+        method: str,
+        url: str,
+        body: Optional[Dict[str, Any]] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        if not self.api_key:
+            raise DexmondAPIError("Missing Dexmond API key. Set DEXMOND_API_KEY or pass api_key.", status=401)
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        headers = {
+            "Content-Type": "application/json",
+            "X-API-Key": self.api_key,
+            **(extra_headers or {}),
+        }
+        last_err: Optional[Exception] = None
+        for attempt in range(self.max_retries + 1):
+            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                    return json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as exc:
+                raw = exc.read().decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    parsed = None
+                if exc.code in (429, 503) and attempt < self.max_retries:
+                    wait = min(5.0, float((parsed or {}).get("retry_after", attempt + 1)))
+                    time.sleep(wait)
+                    continue
+                msg = (parsed or {}).get("error") if isinstance(parsed, dict) else f"Dexmond API HTTP {exc.code}"
+                raise DexmondAPIError(str(msg), status=exc.code, payload=parsed or raw) from exc
+            except Exception as exc:
+                last_err = exc
+                if attempt >= self.max_retries:
+                    raise
+                time.sleep(1.0)
+        raise DexmondAPIError(str(last_err or "Request failed"))

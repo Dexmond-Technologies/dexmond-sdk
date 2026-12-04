@@ -1,0 +1,47 @@
+{
+  "name": "@dexmond/sdk",
+  "version": "3.2.1",
+  "description": "Official zero-dependency JavaScript/TypeScript SDK and CLI for the Dexmond Commercial API Platform (62-detector DLP + entropy, Prompt Guard v2, 29.7k+ live malware IOCs, SQL/RLS auditor, EU GDPR/AI Act screener, APK audit, CypherNight crypto & orbital physics).",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "bin": {
+    "dexmond": "./bin/dexmond.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "index.d.ts",
+    "bin/",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "dexmond",
+    "ai-security",
+    "prompt-injection",
+    "dlp",
+    "gdpr",
+    "eu-ai-act",
+    "cyphernight",
+    "malware",
+    "sql-security",
+    "mcp",
+    "cli"
+  ],
+  "license": "MIT",
+  "homepage": "https://dexmond.com/integrations.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk.git",
+    "directory": "packages/sdk"
+  },
+  "bugs": {
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk/issues"
+  }
+}

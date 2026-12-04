@@ -1,0 +1,207 @@
+/**
+ * @dexmond/sdk v3.1.0 — Official Zero-Dependency JS/TS Client for Dexmond Commercial API Platform
+ */
+import crypto from 'node:crypto';
+
+export class DexmondError extends Error {
+  constructor(message, { status = 0, code = 'dexmond_error', payload = null } = {}) {
+    super(message);
+    this.name = 'DexmondError';
+    this.status = status;
+    this.code = code;
+    this.payload = payload;
+  }
+}
+
+export class DexmondClient {
+  /**
+   * @param {object} [opts]
+   * @param {string} [opts.apiKey]     dx_live_... key (defaults to process.env.DEXMOND_API_KEY)
+   * @param {string} [opts.baseUrl]    Base site URL (defaults to https://dexmond.com)
+   * @param {number} [opts.timeoutMs]  Request timeout in ms (default 30000)
+   * @param {number} [opts.maxRetries] Retries on 429/503 with same Idempotency-Key (default 2)
+   */
+  constructor(opts = {}) {
+    this.apiKey = opts.apiKey ?? (typeof process !== 'undefined' ? process.env.DEXMOND_API_KEY || '' : '');
+    this.baseUrl = (opts.baseUrl || (typeof process !== 'undefined' ? process.env.DEXMOND_API_BASE : '') || 'https://dexmond.com').replace(/\/+$/, '');
+    this.timeoutMs = opts.timeoutMs ?? 30000;
+    this.maxRetries = opts.maxRetries ?? 2;
+
+    this.shield = {
+      dlpScan: (text, extra = {}) => this.call('shield', 'dlp_scan', { text, ...extra }),
+      dlpBatch: (items, extra = {}) => this.call('shield', 'dlp_batch', { items, ...extra }, { units: Math.max(1, Math.min(50, items.length)) }),
+      promptGuard: (text) => this.call('shield', 'prompt_guard', { text }),
+      artifactInspect: (input) => this.call('shield', 'artifact_inspect', input),
+      domainAudit: (domain) => this.call('shield', 'domain_audit', { domain }),
+    };
+
+    this.cyphernight = {
+      encrypt: (input) => this.call('cyphernight', 'encrypt', input),
+      decrypt: (input) => this.call('cyphernight', 'decrypt', input),
+      sign: (input) => this.call('cyphernight', 'sign', input),
+      verify: (input) => this.call('cyphernight', 'verify', input),
+      archiveInspect: (content_base64, extra = {}) => this.call('cyphernight', 'archive_inspect', { content_base64, ...extra }),
+      stegoDetect: (content_base64) => this.call('cyphernight', 'stego_detect', { content_base64 }),
+    };
+
+    this.mie = {
+      scanStatic: (input) => this.call('mie', 'scan_static', input),
+      hashReputation: (hash) => this.call('mie', 'hash_reputation', { hash }),
+      hashBatch: (hashes) => this.call('mie', 'hash_batch', { hashes }, { units: Math.max(1, Math.ceil(Math.min(100, hashes.length) / 10)) }),
+      deepScan: (input) => this.call('mie', 'deep_scan', input),
+    };
+
+    this.prolab = {
+      apkInspect: (content_base64) => this.call('prolab', 'apk_inspect', { content_base64 }),
+    };
+
+    this.sqlalpha = {
+      generate: (input) => this.call('sqlalpha', 'generate', input),
+      audit: (sql) => this.call('sqlalpha', 'audit', { sql }),
+    };
+
+    this.elysium = {
+      decayForecast: (input) => this.call('elysium', 'decay_forecast', input),
+    };
+
+    this.law = {
+      gdprScreen: (text) => this.call('law', 'gdpr_screen', { text }),
+    };
+
+    this.sentinel = {
+      policyCompile: (input) => this.call('sentinel', 'policy_compile', input),
+    };
+
+    // STRICTLY ANALYSIS-ONLY (no trade execution, not financial advice)
+    this.intellidex = {
+      analyze: (input) => this.call('intellidex', 'analyze', input),
+    };
+    this.polyclaw = {
+      analyze: (input) => this.call('polyclaw', 'analyze', input),
+    };
+
+    this.intel = {
+      orbital: (input = {}) => this.call('intel', 'orbital', input),
+      globalRisk: (input = {}) => this.call('intel', 'global_risk', input),
+    };
+
+    this.ai = {
+      shieldedComplete: (input) => this.call('ai', 'shielded_complete', input),
+      extractStructured: (input) => this.call('ai', 'extract_structured', input),
+      securityReview: (input) => this.call('ai', 'security_review', input),
+    };
+
+    this.r3d = {
+      verifyDomain: (domain, action = 'challenge') => this.call('r3d', 'verify_domain', { domain, action }),
+      authorizedAssessment: (domain, profile = 'passive_headers_tls', extra = {}) =>
+        this.call('r3d', 'authorized_assessment', { domain, profile, ...extra }),
+    };
+
+    this.roisin = {
+      enrichCompany: (input) => this.call('roisin', 'enrich_company', input),
+      triageInbox: (input) => this.call('roisin', 'triage_inbox', input),
+    };
+
+    this.orchestrator = {
+      runWorkflow: (input) => this.call('orchestrator', 'run_workflow', input),
+    };
+
+    this.sandbox = {
+      exec: (input, units = 1) => this.call('sandbox', 'exec', input, { units }),
+    };
+
+    this.sim = {
+      run: (simulator, scenario = 'default', parameters = {}, extra = {}) =>
+        this.call('sim', 'run', { simulator, scenario, parameters, ...extra }),
+    };
+
+    this.jobs = {
+      list: () => this._fetchJson(`${this.baseUrl}/api/v1/jobs.php`, { method: 'GET' }),
+      get: (id) => this._fetchJson(`${this.baseUrl}/api/v1/jobs.php?id=${encodeURIComponent(id)}`, { method: 'GET' }),
+      registerWebhook: (url, events = ['job.completed', 'job.failed']) =>
+        this._fetchJson(`${this.baseUrl}/api/v1/jobs.php`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'register_webhook', url, events }),
+        }),
+      deleteWebhook: (id) =>
+        this._fetchJson(`${this.baseUrl}/api/v1/jobs.php`, {
+          method: 'POST',
+          body: JSON.stringify({ action: 'delete_webhook', id }),
+        }),
+    };
+  }
+
+  async status() {
+    const res = await fetch(`${this.baseUrl}/api/status.php`);
+    return res.json();
+  }
+
+  async echo() {
+    return this.call('gateway', 'echo', {});
+  }
+
+  async catalog() {
+    return this.call('catalog', 'specs', {});
+  }
+
+  async call(service, operation, input = {}, opts = {}) {
+    const idemKey = opts.idempotencyKey || ('dxsdk-' + crypto.randomBytes(12).toString('hex'));
+    const body = JSON.stringify({
+      service,
+      operation,
+      units: opts.units ?? 1,
+      input,
+    });
+    return this._fetchJson(`${this.baseUrl}/api/v1/commerce.php`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idemKey },
+      body,
+    });
+  }
+
+  async _fetchJson(url, init = {}) {
+    if (!this.apiKey) {
+      throw new DexmondError('Missing Dexmond API key. Set DEXMOND_API_KEY or pass { apiKey }.', { status: 401, code: 'missing_api_key' });
+    }
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-API-Key': this.apiKey,
+      ...(init.headers || {}),
+    };
+
+    let lastErr = null;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      try {
+        const res = await fetch(url, { ...init, headers, signal: controller.signal });
+        clearTimeout(timer);
+        const text = await res.text();
+        let json = null;
+        try { json = JSON.parse(text); } catch (_) {}
+
+        if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
+          const waitSec = Math.min(5, Number(json?.retry_after || (attempt + 1)));
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          continue;
+        }
+        if (!res.ok || (json && json.ok === false)) {
+          throw new DexmondError(json?.error || `Dexmond API HTTP ${res.status}`, {
+            status: res.status,
+            code: `http_${res.status}`,
+            payload: json || text,
+          });
+        }
+        return json;
+      } catch (err) {
+        clearTimeout(timer);
+        lastErr = err;
+        if (err instanceof DexmondError && err.status !== 429 && err.status !== 503) throw err;
+        if (attempt >= this.maxRetries) throw err;
+      }
+    }
+    throw lastErr;
+  }
+}
+
+export default DexmondClient;

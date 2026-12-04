@@ -1,0 +1,45 @@
+{
+  "name": "@dexmond/mcp-server",
+  "version": "2.0.1",
+  "description": "Official zero-dependency Dexmond Technologies MCP Server — exposes 22 EU-hosted security, DLP, Prompt Guard, malware IOC, SQL/RLS, GDPR/EU AI Act, APK & orbital tools to Claude Code, Cursor, Windsurf, and MCP agents.",
+  "type": "module",
+  "bin": {
+    "dexmond-mcp": "./index.mjs"
+  },
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "README.md",
+    "LICENSE",
+    "server.json",
+    "smithery.yaml"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "claude-code",
+    "cursor",
+    "dexmond",
+    "ai-security",
+    "prompt-injection",
+    "dlp",
+    "gdpr",
+    "devsecops"
+  ],
+  "license": "MIT",
+  "homepage": "https://dexmond.com/integrations.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk.git",
+    "directory": "packages/mcp-server"
+  },
+  "bugs": {
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk/issues"
+  }
+}

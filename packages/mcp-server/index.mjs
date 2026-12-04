@@ -1,0 +1,273 @@
+#!/usr/bin/env node
+/**
+ * Official Dexmond Technologies MCP Server v2.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Exposes the Full Dexmond Commercial API Suite (22 tools) to Claude, Cursor, Antigravity & AI Agents.
+ *
+ * Environment variables:
+ *   DEXMOND_API_KEY  (required: dx_live_... key from https://dexmond.com/dashboard.html#developer)
+ *   DEXMOND_API_URL  (optional: defaults to https://dexmond.com/api/v1/commerce.php)
+ */
+
+import readline from 'node:readline';
+import crypto from 'node:crypto';
+
+const API_URL = process.env.DEXMOND_API_URL || 'https://dexmond.com/api/v1/commerce.php';
+const API_KEY = process.env.DEXMOND_API_KEY || '';
+
+const TOOLS = [
+  // --- DEXMOND SHIELD ---
+  {
+    name: 'dexmond_dlp_scan',
+    service: 'shield',
+    operation: 'dlp_scan',
+    description: 'Scan text for leaked API keys, private keys, JWTs, credit cards (Luhn), EU IBANs, and GDPR PII; returns risk score and redacted text (15 credits).',
+    inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' }, include_pii: { type: 'boolean', default: true } } },
+  },
+  {
+    name: 'dexmond_prompt_guard',
+    service: 'shield',
+    operation: 'prompt_guard',
+    description: 'Inspect prompts or tool outputs for prompt injection, jailbreaks, system-prompt exfiltration, and invisible Unicode attacks (20 credits).',
+    inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_domain_audit',
+    service: 'shield',
+    operation: 'domain_audit',
+    description: 'Run an SSRF-safe live DNS (SPF/DMARC/MX/CAA), HTTPS TLS certificate, and HTTP security header audit on a public domain (40 credits).',
+    inputSchema: { type: 'object', required: ['domain'], properties: { domain: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_artifact_inspect',
+    service: 'shield',
+    operation: 'artifact_inspect',
+    description: 'Forensic non-executing artifact analysis: SHA-256/512, Shannon entropy, magic-byte/MIME spoofing, embedded secrets, and Ed25519 verification (30 credits).',
+    inputSchema: { type: 'object', properties: { content: { type: 'string' }, base64: { type: 'string' }, declared_mime: { type: 'string' } } },
+  },
+
+  // --- CYPHERNIGHT MAX-SEC ---
+  {
+    name: 'dexmond_cyphernight_encrypt',
+    service: 'cyphernight',
+    operation: 'encrypt',
+    description: 'Zero-persistence AES-256-GCM authenticated encryption envelope with random IV, PBKDF2-SHA256 KDF, and optional AAD (20 credits).',
+    inputSchema: { type: 'object', required: ['plaintext', 'passphrase'], properties: { plaintext: { type: 'string' }, passphrase: { type: 'string' }, aad: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_cyphernight_decrypt',
+    service: 'cyphernight',
+    operation: 'decrypt',
+    description: 'Zero-persistence AES-256-GCM envelope decryption with strict authentication tag verification (20 credits).',
+    inputSchema: { type: 'object', required: ['envelope', 'passphrase'], properties: { envelope: { type: 'object' }, passphrase: { type: 'string' }, aad: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_cyphernight_sign',
+    service: 'cyphernight',
+    operation: 'sign',
+    description: 'Generate detached Ed25519 cryptographic signature over a payload (15 credits).',
+    inputSchema: { type: 'object', required: ['message'], properties: { message: { type: 'string' }, secret_key_base64: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_cyphernight_archive_inspect',
+    service: 'cyphernight',
+    operation: 'archive_inspect',
+    description: 'Pure-memory ZIP/GZIP/TAR forensic inspection detecting zip-bombs, zip-slip traversal, and nested executables (35 credits).',
+    inputSchema: { type: 'object', required: ['content_base64'], properties: { content_base64: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_cyphernight_stego_detect',
+    service: 'cyphernight',
+    operation: 'stego_detect',
+    description: 'Detect steganography anomalies, trailing EOF payloads, and metadata secrets in PNG/JPEG/BMP images (35 credits).',
+    inputSchema: { type: 'object', required: ['content_base64'], properties: { content_base64: { type: 'string' } } },
+  },
+
+  // --- DEXMOND MIE & ANDROID PROLAB ---
+  {
+    name: 'dexmond_mie_scan_static',
+    service: 'mie',
+    operation: 'scan_static',
+    description: 'DEXMOND MIE V1.0 static malware inspection (hashing, entropy, EICAR, PE/ELF/script YARA heuristics, false-alarm suppression) (45 credits).',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' }, content_base64: { type: 'string' }, filename: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_mie_hash_reputation',
+    service: 'mie',
+    operation: 'hash_reputation',
+    description: 'Check MD5, SHA-1, or SHA-256 hash against Dexmond MIE reputation indicators (15 credits).',
+    inputSchema: { type: 'object', required: ['hash'], properties: { hash: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_prolab_apk_inspect',
+    service: 'prolab',
+    operation: 'apk_inspect',
+    description: 'Android ProLab pure-memory static APK/AAB security audit: DEX count, ABIs, signing, dangerous permissions, trackers, and secrets (60 credits).',
+    inputSchema: { type: 'object', required: ['content_base64'], properties: { content_base64: { type: 'string' } } },
+  },
+
+  // --- ENTERPRISE, AEROSPACE, COMPLIANCE & FIREWALL ---
+  {
+    name: 'dexmond_sqlalpha_audit',
+    service: 'sqlalpha',
+    operation: 'audit',
+    description: 'Audit SQL queries and PostgreSQL DDL for SQL injection sinks, missing RLS/FORCE RLS, unguarded writes, and leaked credentials (35 credits).',
+    inputSchema: { type: 'object', required: ['sql'], properties: { sql: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_elysium_decay_forecast',
+    service: 'elysium',
+    operation: 'decay_forecast',
+    description: 'Project Elysium WGS84 MKS LEO orbital decay lifetime & annual station-keeping Delta-V forecast (30 credits).',
+    inputSchema: { type: 'object', properties: { altitude_km: { type: 'number' }, inclination_deg: { type: 'number' }, mass_kg: { type: 'number' }, area_m2: { type: 'number' }, cd: { type: 'number' }, f107: { type: 'number' }, ap: { type: 'number' }, tle_line2: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_law_gdpr_screen',
+    service: 'law',
+    operation: 'gdpr_screen',
+    description: 'Automated EU GDPR, Irish Consumer Rights Act 2022, and EU AI Act Art. 50 compliance gap screening (informational only; 60 credits).',
+    inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_sentinel_policy_compile',
+    service: 'sentinel',
+    operation: 'policy_compile',
+    description: 'Compile zero-trust network intent into validated UFW, nftables, and Cloudflare WAF rules with exposure warnings (35 credits).',
+    inputSchema: { type: 'object', required: ['rules'], properties: { default_inbound: { type: 'string' }, rules: { type: 'array', items: { type: 'object' } }, waf_block_countries: { type: 'array', items: { type: 'string' } } } },
+  },
+
+  // --- QUANT & PROBABILITY (STRICTLY ANALYSIS ONLY) ---
+  {
+    name: 'dexmond_intellidex_analyze',
+    service: 'intellidex',
+    operation: 'analyze',
+    description: 'ANALYSIS ONLY: Read-only quantitative market series analytics (volatility, Sharpe, drawdown, RSI, regime). Zero execution; not financial advice (40 credits).',
+    inputSchema: { type: 'object', required: ['prices'], properties: { symbol: { type: 'string' }, prices: { type: 'array', items: { type: 'number' } }, periods_per_year: { type: 'integer' }, risk_free_rate: { type: 'number' } } },
+  },
+  {
+    name: 'dexmond_polyclaw_analyze',
+    service: 'polyclaw',
+    operation: 'analyze',
+    description: 'ANALYSIS ONLY: Read-only prediction-market probability & calibration analytics (overround/vig, fair odds, EV, Kelly math, Brier score). Zero execution (40 credits).',
+    inputSchema: { type: 'object', required: ['outcomes'], properties: { outcomes: { type: 'array', items: { type: 'object' } }, historical_forecasts: { type: 'array', items: { type: 'object' } } } },
+  },
+
+  // --- ORBITAL INTEL, GLOBAL RISK & ZERO-LEAK AI ---
+  {
+    name: 'dexmond_orbital_intel',
+    service: 'intel',
+    operation: 'orbital',
+    description: 'Query live satellite TLE orbital elements and NOAA space weather telemetry (15 credits/unit).',
+    inputSchema: { type: 'object', properties: { constellation: { type: 'string', enum: ['all', 'tracked', 'iridium-next', 'named'] }, search: { type: 'string' }, limit: { type: 'integer' } } },
+  },
+  {
+    name: 'dexmond_global_risk',
+    service: 'intel',
+    operation: 'global_risk',
+    description: 'Query live CISA KEV cyber threats, geo-filtered GDACS hazards, NVD, ocean, and macro indicators (20 credits/unit).',
+    inputSchema: { type: 'object', properties: { categories: { type: 'array', items: { type: 'string' } }, search: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' }, radius_km: { type: 'number' }, limit: { type: 'integer' } } },
+  },
+  {
+    name: 'dexmond_shielded_ai',
+    service: 'ai',
+    operation: 'shielded_complete',
+    description: 'Zero-Leak Sovereign AI completion: Prompt Guard + DLP secret/PII redaction before upstream LLM inference (60 credits).',
+    inputSchema: { type: 'object', required: ['prompt'], properties: { prompt: { type: 'string' }, system: { type: 'string' }, rehydrate_pii: { type: 'boolean' } } },
+  },
+  {
+    name: 'dexmond_security_review',
+    service: 'ai',
+    operation: 'security_review',
+    description: 'Zero-trust static + AI code & config security audit detecting SQLi, XSS, hardcoded secrets, RCE primitives, and weak crypto (100 credits).',
+    inputSchema: { type: 'object', required: ['code'], properties: { code: { type: 'string' }, language: { type: 'string' }, deep_ai_analysis: { type: 'boolean' } } },
+  },
+];
+
+function send(obj) {
+  process.stdout.write(JSON.stringify(obj) + '\n');
+}
+
+async function invokeDexmond(tool, args) {
+  if (!API_KEY) {
+    return {
+      isError: true,
+      content: [{ type: 'text', text: 'DEXMOND_API_KEY is not set. Create a key at https://dexmond.com/dashboard.html#developer' }],
+    };
+  }
+  const idem = 'mcp-' + crypto.randomBytes(10).toString('hex');
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-API-Key': API_KEY,
+      'Idempotency-Key': idem,
+    },
+    body: JSON.stringify({
+      service: tool.service,
+      operation: tool.operation,
+      input: args || {},
+    }),
+  });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {}
+  return {
+    isError: !res.ok || (parsed && parsed.ok === false),
+    content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
+  };
+}
+
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on('line', async (line) => {
+  const trimmed = line.trim();
+  if (!trimmed) return;
+  let msg;
+  try { msg = JSON.parse(trimmed); } catch (_) { return; }
+
+  const id = msg.id ?? null;
+  const method = msg.method || '';
+
+  if (method === 'initialize') {
+    return send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        protocolVersion: '2024-11-05',
+        serverInfo: { name: 'dexmond-mcp', version: '2.0.0' },
+        capabilities: { tools: {} },
+      },
+    });
+  }
+
+  if (method === 'notifications/initialized') {
+    return;
+  }
+
+  if (method === 'tools/list') {
+    return send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+      },
+    });
+  }
+
+  if (method === 'tools/call') {
+    const toolName = msg.params?.name;
+    const toolArgs = msg.params?.arguments || {};
+    const tool = TOOLS.find(t => t.name === toolName);
+    if (!tool) {
+      return send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown tool: ${toolName}` } });
+    }
+    try {
+      const result = await invokeDexmond(tool, toolArgs);
+      return send({ jsonrpc: '2.0', id, result });
+    } catch (err) {
+      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: String(err.message || err) }] } });
+    }
+  }
+
+  if (id !== null) {
+    send({ jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${method}` } });
+  }
+});

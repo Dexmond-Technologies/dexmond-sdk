@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dexmond-sdk"
+version = "3.2.1"
+description = "Official zero-dependency Python SDK & CLI for the Dexmond Commercial API Platform (62-detector DLP + entropy, Prompt Guard v2, 29.7k+ live malware IOCs, SQL/RLS auditor, EU GDPR/AI Act screener & DevSecOps APIs)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "Dexmond Technologies Ltd", email = "support@dexmond.com" }]
+keywords = ["dexmond", "ai-security", "prompt-injection", "dlp", "gdpr", "eu-ai-act", "malware", "devsecops"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.scripts]
+dexmond-py = "dexmond.cli:main"
+
+[project.urls]
+Homepage = "https://dexmond.com/integrations.html"
+Documentation = "https://dexmond.com/api-docs.html"
+OpenAPI = "https://dexmond.com/openapi.json"
+Cookbook = "https://github.com/Dexmond-Technologies/dexmond-cookbook"
+Repository = "https://github.com/Dexmond-Technologies/dexmond-sdk"
+Issues = "https://github.com/Dexmond-Technologies/dexmond-sdk/issues"

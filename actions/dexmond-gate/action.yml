@@ -1,0 +1,36 @@
+name: 'Dexmond Security Gate'
+description: 'Zero-trust PR & CI security gate running Dexmond Shield Batch DLP and Agent SQL-Alpha audits via DEXMOND_API_KEY.'
+branding:
+  icon: 'shield'
+  color: 'blue'
+inputs:
+  api_key:
+    description: 'Dexmond dx_live_... API key (recommend scoping to shield.*,sqlalpha.*)'
+    required: true
+  api_base:
+    description: 'Dexmond API base URL'
+    required: false
+    default: 'https://dexmond.com'
+  scan_paths:
+    description: 'Comma-separated file paths or directories to scan'
+    required: false
+    default: '.'
+  fail_on_findings:
+    description: 'Fail the workflow if secrets or critical SQL flaws are detected'
+    required: false
+    default: 'true'
+outputs:
+  total_findings:
+    description: 'Total security & DLP findings detected'
+    value: ${{ steps.gate.outputs.total_findings }}
+runs:
+  using: 'composite'
+  steps:
+    - id: gate
+      shell: bash
+      env:
+        DEXMOND_API_KEY: ${{ inputs.api_key }}
+        DEXMOND_API_BASE: ${{ inputs.api_base }}
+        DEXMOND_SCAN_PATHS: ${{ inputs.scan_paths }}
+        DEXMOND_FAIL_ON_FINDINGS: ${{ inputs.fail_on_findings }}
+      run: node "${{ github.action_path }}/run.mjs"

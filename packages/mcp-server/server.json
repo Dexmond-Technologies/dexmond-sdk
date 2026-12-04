@@ -1,0 +1,25 @@
+{
+  "name": "com.dexmond/dexmond-mcp",
+  "title": "Dexmond Commercial API MCP Server (22 Security, Crypto, Malware, Compliance & Intel Tools)",
+  "description": "Zero-dependency official MCP server exposing 22 live European zero-trust tools: Dexmond Shield DLP & Prompt Firewall, CypherNight AES-256-GCM/Ed25519/Archive/Stego forensics, MIE V1.0 Malware Inspection, Android ProLab APK Audit, SQL-Alpha RLS Audit, Project Elysium Orbital Decay, Agent Law EU GDPR/AI Act, Sentinel 2.0 Firewall Compiler, Analysis-Only IntelliDex & PolyClaw, Orbital & Global Risk Intel, and Zero-Leak AI.",
+  "version": "2.0.0",
+  "homepage": "https://dexmond.com/api-docs.html",
+  "pricing": "https://dexmond.com/pricing.html",
+  "trustCenter": "https://dexmond.com/security-trust.html",
+  "license": "MIT",
+  "runtime": "node>=18",
+  "transport": "stdio",
+  "command": "node",
+  "args": ["index.mjs"],
+  "env": {
+    "DEXMOND_API_KEY": {
+      "required": true,
+      "description": "Customer dx_live_... API key from https://dexmond.com/dashboard.html#developer (250 free starter credits included)"
+    },
+    "DEXMOND_API_URL": {
+      "required": false,
+      "default": "https://dexmond.com/api/v1/commerce.php"
+    }
+  },
+  "toolCount": 22
+}

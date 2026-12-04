@@ -1,0 +1,25 @@
+# Smithery / MCP Directory Manifest for Dexmond MCP Server v2.0
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    required:
+      - dexmondApiKey
+    properties:
+      dexmondApiKey:
+        type: string
+        title: Dexmond API Key
+        description: "Your dx_live_... API key from https://dexmond.com/dashboard.html#developer (250 free welcome credits included)"
+      dexmondApiUrl:
+        type: string
+        default: "https://dexmond.com/api/v1/commerce.php"
+        description: "Dexmond Commercial Gateway URL"
+  commandFunction: |-
+    (config) => ({
+      command: 'node',
+      args: ['index.mjs'],
+      env: {
+        DEXMOND_API_KEY: config.dexmondApiKey,
+        DEXMOND_API_URL: config.dexmondApiUrl || 'https://dexmond.com/api/v1/commerce.php'
+      }
+    })
