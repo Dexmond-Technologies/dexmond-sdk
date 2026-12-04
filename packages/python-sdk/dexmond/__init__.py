@@ -1,4 +1,17 @@
-from .client import DexmondClient, DexmondAPIError
+from .client import DexmondAPIError, DexmondClient
+from .middleware import (
+    DexmondASGIMiddleware,
+    DexmondGuardError,
+    dexmond_shield,
+    guard_openai_messages,
+)
 
-__all__ = ["DexmondClient", "DexmondAPIError"]
-__version__ = "3.2.1"
+__all__ = [
+    "DexmondClient",
+    "DexmondAPIError",
+    "DexmondASGIMiddleware",
+    "DexmondGuardError",
+    "dexmond_shield",
+    "guard_openai_messages",
+]
+__version__ = "3.3.0"

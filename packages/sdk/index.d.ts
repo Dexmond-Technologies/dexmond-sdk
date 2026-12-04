@@ -99,3 +99,12 @@ export class DexmondClient {
   };
 }
 export default DexmondClient;
+
+export {
+  DexmondGuardError,
+  guardOpenAIMessages,
+  createExpressGuard,
+  wrapNextHandler,
+  createVercelAiMiddleware,
+  type DexmondGuardOptions,
+} from './middleware.js';

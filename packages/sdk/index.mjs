@@ -205,3 +205,11 @@ export class DexmondClient {
 }
 
 export default DexmondClient;
+
+export {
+  DexmondGuardError,
+  guardOpenAIMessages,
+  createExpressGuard,
+  wrapNextHandler,
+  createVercelAiMiddleware,
+} from './middleware.mjs';

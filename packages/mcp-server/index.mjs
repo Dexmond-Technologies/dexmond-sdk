@@ -216,6 +216,46 @@ async function invokeDexmond(tool, args) {
   };
 }
 
+const SERVER_VERSION = '2.1.0';
+
+const PROMPTS = [
+  {
+    name: 'audit-pr-diff',
+    description: 'Run a full Dexmond zero-trust security review on a pull request diff (DLP secrets, CWE static audit, and SQL/RLS checks).',
+    arguments: [{ name: 'diff', description: 'Git diff or changed code snippet to audit', required: true }],
+  },
+  {
+    name: 'audit-sql-migration',
+    description: 'Audit a PostgreSQL / Supabase SQL migration for SQLi, COPY PROGRAM RCE, permissive USING(true) policies, and missing ENABLE/FORCE RLS.',
+    arguments: [{ name: 'sql', description: 'SQL migration or schema DDL', required: true }],
+  },
+  {
+    name: 'gdpr-ai-act-review',
+    description: 'Screen a privacy policy, feature spec, or data-processing flow against EU GDPR (Arts. 6–44) and EU AI Act (Art. 5 & Annex III).',
+    arguments: [{ name: 'document', description: 'Policy text or product specification', required: true }],
+  },
+  {
+    name: 'compile-zero-trust-firewall',
+    description: 'Validate firewall rules and compile hardened nftables (ct state invalid drop) + Kubernetes NetworkPolicy YAML via Sentinel 2.0.',
+    arguments: [{ name: 'rules_json', description: 'JSON array of firewall rules (action, protocol, port, source_cidr)', required: true }],
+  },
+];
+
+const RESOURCES = [
+  {
+    uri: 'dexmond://catalog/tools',
+    name: 'Dexmond MCP Tool Catalog (22 Tools)',
+    description: 'Live JSON catalog of all 22 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, and DevSecOps tools.',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'dexmond://security/benchmark',
+    name: 'Dexmond Adversarial Benchmark Metrics',
+    description: 'Verified CI benchmark metrics (132 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules).',
+    mimeType: 'application/json',
+  },
+];
+
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
 rl.on('line', async (line) => {
   const trimmed = line.trim();
@@ -232,14 +272,83 @@ rl.on('line', async (line) => {
       id,
       result: {
         protocolVersion: '2024-11-05',
-        serverInfo: { name: 'dexmond-mcp', version: '2.0.0' },
-        capabilities: { tools: {} },
+        serverInfo: { name: 'dexmond-mcp', version: SERVER_VERSION },
+        capabilities: { tools: {}, prompts: {}, resources: {} },
       },
     });
   }
 
   if (method === 'notifications/initialized') {
     return;
+  }
+
+  if (method === 'prompts/list') {
+    return send({ jsonrpc: '2.0', id, result: { prompts: PROMPTS } });
+  }
+
+  if (method === 'prompts/get') {
+    const pName = msg.params?.name;
+    const pArgs = msg.params?.arguments || {};
+    const promptDef = PROMPTS.find((p) => p.name === pName);
+    if (!promptDef) {
+      return send({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown prompt: ${pName}` } });
+    }
+    const templates = {
+      'audit-pr-diff': `Audit the following PR diff using Dexmond MCP tools in sequence:\n1. Call dexmond_dlp_scan on the diff to detect leaked secrets/keys/PII.\n2. Call dexmond_ai_security_review to detect OWASP/CWE vulnerabilities.\n3. If SQL is present, call dexmond_sql_audit.\nSummarize findings by severity with exact remediations.\n\nDIFF:\n${pArgs.diff || ''}`,
+      'audit-sql-migration': `Call dexmond_sql_audit on the SQL below and report security_score, grade, missing ENABLE/FORCE RLS tables, permissive USING(true) policies, and RCE sinks:\n\n${pArgs.sql || ''}`,
+      'gdpr-ai-act-review': `Call dexmond_gdpr_screen on the document below and summarize GDPR article gaps, EU AI Act Art. 5 prohibited practices, Annex III high-risk triggers, and concrete compliance fixes:\n\n${pArgs.document || ''}`,
+      'compile-zero-trust-firewall': `Call dexmond_sentinel_policy with default_inbound="deny" and these rules, then present warnings alongside both the compiled nftables_config and kubernetes_network_policy_yaml:\n\n${pArgs.rules_json || '[]'}`,
+    };
+    return send({
+      jsonrpc: '2.0',
+      id,
+      result: {
+        description: promptDef.description,
+        messages: [{ role: 'user', content: { type: 'text', text: templates[pName] } }],
+      },
+    });
+  }
+
+  if (method === 'resources/list') {
+    return send({ jsonrpc: '2.0', id, result: { resources: RESOURCES } });
+  }
+
+  if (method === 'resources/read') {
+    const uri = msg.params?.uri;
+    if (uri === 'dexmond://catalog/tools') {
+      return send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          contents: [{
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify({ server: 'dexmond-mcp', version: SERVER_VERSION, tool_count: TOOLS.length, tools: TOOLS.map(({ name, service, operation, description }) => ({ name, service, operation, description })) }, null, 2),
+          }],
+        },
+      });
+    }
+    if (uri === 'dexmond://security/benchmark') {
+      return send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          contents: [{
+            uri,
+            mimeType: 'application/json',
+            text: JSON.stringify({
+              total_assertions: 132,
+              prompt_guard_v2: { attacks_caught: '25/25', benign_fpr: '0.0%' },
+              shield_dlp_v2: { detectors: 62, recall: '25/25', benign_fpr: '0.0%' },
+              mie_malware_hashes: 29737,
+              ai_security_review_v2_cwe_rules: 17,
+              docs_url: 'https://dexmond.com/compare.html',
+            }, null, 2),
+          }],
+        },
+      });
+    }
+    return send({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown resource URI: ${uri}` } });
   }
 
   if (method === 'tools/list') {

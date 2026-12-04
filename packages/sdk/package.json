@@ -1,16 +1,28 @@
 {
   "name": "@dexmond/sdk",
-  "version": "3.2.1",
-  "description": "Official zero-dependency JavaScript/TypeScript SDK and CLI for the Dexmond Commercial API Platform (62-detector DLP + entropy, Prompt Guard v2, 29.7k+ live malware IOCs, SQL/RLS auditor, EU GDPR/AI Act screener, APK audit, CypherNight crypto & orbital physics).",
+  "version": "3.3.0",
+  "description": "Official zero-dependency JavaScript/TypeScript SDK, CLI & AI/Web Middleware (Express, Next.js, Vercel AI SDK) for the Dexmond Commercial API Platform.",
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
+    "./middleware": {
+      "types": "./middleware.d.ts",
+      "import": "./middleware.mjs"
+    }
+  },
   "bin": {
     "dexmond": "./bin/dexmond.mjs"
   },
   "files": [
     "index.mjs",
     "index.d.ts",
+    "middleware.mjs",
+    "middleware.d.ts",
     "bin/",
     "README.md",
     "LICENSE"

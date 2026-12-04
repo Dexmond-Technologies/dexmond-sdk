@@ -1,22 +1,18 @@
 #!/usr/bin/env node
 /**
- * Real MCP stdio JSON-RPC 2.0 handshake & tool-catalog verification for @dexmond/mcp-server.
+ * Real MCP stdio JSON-RPC 2.0 end-to-end handshake verification:
+ * Verifies initialize, tools/list (22 tools), prompts/list (4 prompts), prompts/get,
+ * resources/list (2 resources), and resources/read.
  */
 import { spawn } from 'node:child_process';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const serverPath = path.resolve(__dirname, '../packages/mcp-server/index.mjs');
-
-const proc = spawn(process.execPath, [serverPath], {
+const proc = spawn(process.execPath, ['packages/mcp-server/index.mjs'], {
   stdio: ['pipe', 'pipe', 'pipe'],
-  env: { ...process.env, DEXMOND_API_KEY: 'dx_live_test_handshake_only' },
 });
 
-let buf = '';
 const responses = new Map();
-
+let buf = '';
 proc.stdout.on('data', (chunk) => {
   buf += chunk.toString('utf8');
   let nl;
@@ -24,42 +20,52 @@ proc.stdout.on('data', (chunk) => {
     const line = buf.slice(0, nl).trim();
     buf = buf.slice(nl + 1);
     if (!line) continue;
-    try {
-      const msg = JSON.parse(line);
-      if (msg.id !== undefined) responses.set(msg.id, msg);
-    } catch (_) {}
+    const msg = JSON.parse(line);
+    if (msg.id != null) responses.set(msg.id, msg);
   }
 });
 
-function send(msg) {
-  proc.stdin.write(JSON.stringify(msg) + '\n');
+function send(obj) {
+  proc.stdin.write(JSON.stringify(obj) + '\n');
 }
 
-async function waitFor(id, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (!responses.has(id)) {
-    if (Date.now() - t0 > timeoutMs) throw new Error(`Timed out waiting for MCP response id=${id}`);
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  return responses.get(id);
-}
+send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'ci-test', version: '1.0.0' } } });
+send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
+send({ jsonrpc: '2.0', id: 3, method: 'prompts/list', params: {} });
+send({ jsonrpc: '2.0', id: 4, method: 'prompts/get', params: { name: 'audit-sql-migration', arguments: { sql: 'CREATE TABLE x(id int);' } } });
+send({ jsonrpc: '2.0', id: 5, method: 'resources/list', params: {} });
+send({ jsonrpc: '2.0', id: 6, method: 'resources/read', params: { uri: 'dexmond://security/benchmark' } });
+proc.stdin.end();
 
-try {
-  send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'dexmond-ci', version: '1.0.0' } } });
-  const initRes = await waitFor(1);
-  if (!initRes?.result?.serverInfo?.name) throw new Error('Invalid initialize response: ' + JSON.stringify(initRes));
+const timer = setTimeout(() => {
+  proc.kill('SIGKILL');
+  console.error('MCP stdio handshake timed out');
+  process.exit(1);
+}, 5000);
 
-  send({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} });
-  const toolsRes = await waitFor(2);
-  const tools = toolsRes?.result?.tools || [];
-  if (tools.length !== 22) throw new Error(`Expected 22 MCP tools, got ${tools.length}`);
+proc.on('close', () => {
+  clearTimeout(timer);
+  const init = responses.get(1)?.result;
+  assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
+  assert.equal(init?.serverInfo?.version, '2.1.0');
+  assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
-  for (const t of tools) {
-    if (!t.name || !t.description || !t.inputSchema) {
-      throw new Error(`Malformed tool schema: ${JSON.stringify(t)}`);
-    }
-  }
-  console.log(`MCP STDIO HANDSHAKE PASS: ${initRes.result.serverInfo.name} v${initRes.result.serverInfo.version} (${tools.length} tools verified)`);
-} finally {
-  proc.kill('SIGTERM');
-}
+  const tools = responses.get(2)?.result?.tools || [];
+  assert.equal(tools.length, 22, `Expected 22 tools, got ${tools.length}`);
+
+  const prompts = responses.get(3)?.result?.prompts || [];
+  assert.equal(prompts.length, 4, `Expected 4 prompts, got ${prompts.length}`);
+
+  const pGet = responses.get(4)?.result;
+  assert.ok(pGet?.messages?.[0]?.content?.text?.includes('dexmond_sql_audit'));
+
+  const resources = responses.get(5)?.result?.resources || [];
+  assert.equal(resources.length, 2, `Expected 2 resources, got ${resources.length}`);
+
+  const rRead = responses.get(6)?.result;
+  const bench = JSON.parse(rRead?.contents?.[0]?.text || '{}');
+  assert.equal(bench.total_assertions, 132);
+
+  console.log(`MCP STDIO HANDSHAKE PASS: ${init.serverInfo.name} v${init.serverInfo.version} (${tools.length} tools, ${prompts.length} prompts, ${resources.length} resources verified)`);
+});

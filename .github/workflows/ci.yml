@@ -20,14 +20,15 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Verify @dexmond/sdk
-        working-directory: packages/sdk
+      - name: Verify @dexmond/sdk & AI/Web Middleware
         run: |
-          node --check index.mjs
-          node --check bin/dexmond.mjs
-          npm pack --dry-run
+          node --check packages/sdk/index.mjs
+          node --check packages/sdk/middleware.mjs
+          node --check packages/sdk/bin/dexmond.mjs
+          (cd packages/sdk && npm pack --dry-run)
+          node scripts/test_middleware.mjs
 
-      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (22 tools)
+      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (22 tools, 4 prompts, 2 resources)
         run: |
           node --check packages/mcp-server/index.mjs
           (cd packages/mcp-server && npm pack --dry-run)
@@ -37,9 +38,10 @@ jobs:
         working-directory: actions/dexmond-gate
         run: node --check run.mjs
 
-      - name: Build & Verify Python SDK + Live CLI Smoke Test (dexmond-sdk)
-        working-directory: packages/python-sdk
+      - name: Build & Verify Python SDK, Middleware & Live CLI Smoke Test (dexmond-sdk)
         run: |
+          python3 scripts/test_middleware.py
+          cd packages/python-sdk
           python3 -m pip install --upgrade pip build twine
           python3 -m build
           python3 -m twine check dist/*
