@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Real MCP stdio JSON-RPC 2.0 end-to-end handshake & local loopback bridge verification:
- * Verifies initialize (v2.3.0), tools/list (28 tools incl. Unified API v1.4 AUTODRONE/discovery tools & loopback ProLab/Sentinel bridges,
+ * Verifies initialize (v2.4.0), tools/list (28 tools incl. Unified API v1.4 AUTODRONE/discovery tools & loopback ProLab/Sentinel bridges,
  * zero internal-only polyclaw), prompts/list (4), prompts/get, resources/list (3), resources/read,
  * live 127.0.0.1 loopback bridge calls with confirmation-header enforcement, and SSRF rejection.
  */
@@ -104,7 +104,7 @@ try {
 
   const init = responses.get(1)?.result;
   assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
-  assert.equal(init?.serverInfo?.version, '2.3.0');
+  assert.equal(init?.serverInfo?.version, '2.4.0');
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];

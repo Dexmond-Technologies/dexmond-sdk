@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.3.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Official Dexmond Technologies MCP Server v2.4.0 (Zero-Dependency stdio JSON-RPC 2.0)
  * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite + Local Loopback Edge Bridges
  * (28 tools, 4 prompts, 3 resources) to Claude, Cursor, Antigravity & AI Agents.
  *
@@ -567,7 +567,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.3.0';
+const SERVER_VERSION = '2.4.0';
 
 const PROMPTS = [
   {

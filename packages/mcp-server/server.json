@@ -3,7 +3,7 @@
   "name": "com.dexmond/dexmond-mcp",
   "title": "Dexmond Commercial, Unified API v1.4 & Edge Bridge MCP Server (28 Security, Malware, SQL/RLS, AUTODRONE & Compliance Tools)",
   "description": "Zero-dependency official MCP server exposing 28 EU-hosted zero-payload-persistence & loopback edge bridge tools: Dexmond Shield DLP v2 & Prompt Guard v2, MIE V1.0, Android ProLab APK Audit & Loopback Bridge, SQL-Alpha RLS Audit, Agent Law EU GDPR/AI Act, CypherNight Crypto/Forensics, Sentinel 2.0 Firewall Compiler & Edge Bridge, Project Elysium Orbital Decay, AUTODRONE Safety & 3D Route Planning (B-12, I-05, I-06), Unified API v1.4 Model-Agnostic Tool Discovery, Orbital/Global Risk Intel & Zero-Leak AI.",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "homepage": "https://dexmond.com/integrations.html",
   "repository": {
     "url": "https://github.com/Dexmond-Technologies/dexmond-sdk",
@@ -14,7 +14,7 @@
     {
       "registryType": "npm",
       "identifier": "@dexmond/mcp-server",
-      "version": "2.3.0",
+      "version": "2.4.0",
       "transport": {
         "type": "stdio"
       },

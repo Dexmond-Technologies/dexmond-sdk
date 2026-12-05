@@ -1,22 +1,63 @@
-# Official Dexmond MCP Server v2.0 (22 Native Tools)
+# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.4.0 — 28 Native Tools)
 
-Connect **Claude Desktop**, **Cursor**, **Windsurf**, or **Antigravity** directly to all Dexmond Commercial API tools with zero runtime dependencies.
+**The models provide the intelligence. Dexmond provides the operational environments.**
 
-## Quick Setup (60 Seconds)
-1. Create a free account at `https://dexmond.com/register.php` (**250 free starter credits** credited automatically; use promo code `DEXMOND2026` for +500 more).
-2. Mint a `dx_live_...` API key (optional scopes like `shield.*,mie.*`) at `https://dexmond.com/dashboard.html#developer`.
-3. Add to your MCP client config (or run `dexmond install-mcp`):
+Connect **Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf**, **Gemini CLI**, or **Antigravity** directly to **28 zero-dependency MCP tools** spanning EU-hosted Dexmond security/compliance/DevSecOps APIs, Unified API v1.4 (21 verified services incl. AUTODRONE), and SSRF-hardened loopback bridges for local **Sentinel 2.0** firewall & **Android ProLab** device diagnostics.
+
+## Quick Setup (30 Seconds)
+
+1. Create a free account at https://dexmond.com/register.php (**250 free starter credits** automatically; promo code `DEXMOND2026` adds `+500`).
+2. Mint a `dx_live_...` API key at https://dexmond.com/dashboard.html#developer (optional granular scopes such as `shield.*,mie.*,sentinel.*`).
+3. Add to your MCP client config:
+
 ```json
 {
   "mcpServers": {
     "dexmond": {
-      "command": "node",
-      "args": ["/path/to/mcp/dexmond-mcp/index.mjs"],
+      "command": "npx",
+      "args": ["-y", "@dexmond/mcp-server"],
       "env": {
         "DEXMOND_API_KEY": "dx_live_YOUR_KEY",
-        "DEXMOND_API_URL": "https://dexmond.com/api/v1/commerce.php"
+        "PROLAB_BRIDGE_URL": "http://127.0.0.1:18765",
+        "PROLAB_BRIDGE_TOKEN": "OPTIONAL_LOCAL_PROLAB_TOKEN",
+        "SENTINEL_BRIDGE_URL": "http://127.0.0.1:18766",
+        "SENTINEL_BRIDGE_TOKEN": "OPTIONAL_LOCAL_SENTINEL_TOKEN"
       }
     }
   }
 }
 ```
+
+### Verify Over Stdio (Linux/macOS Bash & Windows PowerShell)
+
+**Linux / macOS:**
+```bash
+printf '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"cli","version":"1.0"}}}\n{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}\n' | npx -y @dexmond/mcp-server
+```
+
+**Windows PowerShell:**
+```powershell
+$msgs = @(
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ps","version":"1.0"}}}'
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
+) -join "`n"
+$msgs | npx -y @dexmond/mcp-server
+```
+
+## Security & Safety Guarantees
+
+- **Zero runtime dependencies** (pure Node.js `>=18` stdio JSON-RPC 2.0).
+- **Loopback-only edge bridge enforcement:** `dexmond_prolab_local_bridge` and `dexmond_sentinel_edge_bridge` reject non-loopback hosts (`SSRF_BLOCKED`) and never forward `X-Dexmond-Confirm-Action: true` unless `confirm_action: true` is explicitly supplied after human approval.
+- **4 built-in slash prompts** (`audit-pr-diff`, `audit-sql-migration`, `gdpr-ai-act-review`, `compile-zero-trust-firewall`) and **3 live MCP resources** (`dexmond://catalog/tools`, `dexmond://security/benchmark`, `dexmond://modules/registry`).
+
+## Browse & Inspect Online (Glama & MCP Inspector)
+
+You can inspect all 28 Dexmond MCP tool schemas, prompts, and resources before installing:
+
+- Browse MCP server listings and quality scores on the [Glama MCP Server Directory](https://glama.ai/mcp/servers) (`@dexmond/mcp-server`).
+- Test tools interactively in the browser using [MCP Inspector on Glama](https://glama.ai/mcp/inspector) or locally via `npx @modelcontextprotocol/inspector npx -y @dexmond/mcp-server`.
+- Live public module discovery manifest (no key required): https://dexmond.com/api/v1/modules.php
+
+## License
+
+MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)
