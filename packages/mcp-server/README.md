@@ -1,4 +1,4 @@
-# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.5.0 — 33 Native Tools)
+# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.6.0 — 33 Annotated Native Tools)
 
 **The models provide the intelligence. Dexmond provides the operational environments.**
 
@@ -52,7 +52,7 @@ $msgs | npx -y @dexmond/mcp-server
 
 ## Browse & Inspect Online (Glama & MCP Inspector)
 
-You can inspect all 28 Dexmond MCP tool schemas, prompts, and resources before installing:
+You can inspect all 33 annotated Dexmond MCP tool schemas (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), prompts, and resources before installing (MCP `2025-06-18`, `2025-03-26`, `2024-11-05`):
 
 - Browse MCP server listings and quality scores on the [Glama MCP Server Directory](https://glama.ai/mcp/servers) (`@dexmond/mcp-server`).
 - Test tools interactively in the browser using [MCP Inspector on Glama](https://glama.ai/mcp/inspector) or locally via `npx @modelcontextprotocol/inspector npx -y @dexmond/mcp-server`.

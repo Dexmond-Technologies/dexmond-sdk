@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.5.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Official Dexmond Technologies MCP Server v2.6.0 (Zero-Dependency stdio JSON-RPC 2.0)
  * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite + Local Loopback Edge Bridges
- * (33 tools, 4 prompts, 3 resources) to Claude, Cursor, Antigravity & AI Agents.
+ * (33 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
+ * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
  *   DEXMOND_API_KEY          (required for metered cloud tools: dx_live_... from https://dexmond.com/dashboard.html#developer)
@@ -656,7 +657,44 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.5.0';
+const SERVER_VERSION = '2.6.0';
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+
+const MUTATING_TOOLS = new Set([
+  'dexmond_stealthdrive_vault',
+  'dexmond_prolab_local_bridge',
+  'dexmond_sentinel_edge_bridge',
+]);
+const NON_IDEMPOTENT_TOOLS = new Set([
+  'dexmond_cyphernight_encrypt',
+  'dexmond_stealthdrive_vault',
+  'dexmond_shielded_ai',
+  'dexmond_prolab_local_bridge',
+  'dexmond_sentinel_edge_bridge',
+]);
+const OPEN_WORLD_TOOLS = new Set([
+  'dexmond_domain_audit',
+  'dexmond_orbital_intel',
+  'dexmond_global_risk',
+  'dexmond_shielded_ai',
+  'dexmond_intellidex_analyze',
+]);
+
+function buildToolAnnotations(tool) {
+  const title = tool.name
+    .replace(/^dexmond_/, '')
+    .split('_')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ');
+  const defaults = {
+    title: `Dexmond ${title}`,
+    readOnlyHint: !MUTATING_TOOLS.has(tool.name),
+    destructiveHint: false,
+    idempotentHint: !NON_IDEMPOTENT_TOOLS.has(tool.name),
+    openWorldHint: OPEN_WORLD_TOOLS.has(tool.name),
+  };
+  return tool.annotations ? { ...defaults, ...tool.annotations } : defaults;
+}
 
 const PROMPTS = [
   {
@@ -713,15 +751,21 @@ rl.on('line', async (line) => {
   const method = msg.method || '';
 
   if (method === 'initialize') {
+    const reqProto = typeof msg.params?.protocolVersion === 'string' ? msg.params.protocolVersion : '';
+    const negotiated = SUPPORTED_PROTOCOL_VERSIONS.includes(reqProto) ? reqProto : SUPPORTED_PROTOCOL_VERSIONS[0];
     return send({
       jsonrpc: '2.0',
       id,
       result: {
-        protocolVersion: '2024-11-05',
+        protocolVersion: negotiated,
         serverInfo: { name: 'dexmond-mcp', version: SERVER_VERSION },
         capabilities: { tools: {}, prompts: {}, resources: {} },
       },
     });
+  }
+
+  if (method === 'ping') {
+    return send({ jsonrpc: '2.0', id, result: {} });
   }
 
   if (method === 'notifications/initialized') {
@@ -740,10 +784,10 @@ rl.on('line', async (line) => {
       return send({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown prompt: ${pName}` } });
     }
     const templates = {
-      'audit-pr-diff': `Audit the following PR diff using Dexmond MCP tools in sequence:\n1. Call dexmond_dlp_scan on the diff to detect leaked secrets/keys/PII.\n2. Call dexmond_ai_security_review to detect OWASP/CWE vulnerabilities.\n3. If SQL is present, call dexmond_sql_audit.\nSummarize findings by severity with exact remediations.\n\nDIFF:\n${pArgs.diff || ''}`,
-      'audit-sql-migration': `Call dexmond_sql_audit on the SQL below and report security_score, grade, missing ENABLE/FORCE RLS tables, permissive USING(true) policies, and RCE sinks:\n\n${pArgs.sql || ''}`,
-      'gdpr-ai-act-review': `Call dexmond_gdpr_screen on the document below and summarize GDPR article gaps, EU AI Act Art. 5 prohibited practices, Annex III high-risk triggers, and concrete compliance fixes:\n\n${pArgs.document || ''}`,
-      'compile-zero-trust-firewall': `Call dexmond_sentinel_policy with default_inbound="deny" and these rules, then present warnings alongside both the compiled nftables_config and kubernetes_network_policy_yaml:\n\n${pArgs.rules_json || '[]'}`,
+      'audit-pr-diff': `Audit the following PR diff using Dexmond MCP tools in sequence:\n1. Call dexmond_dlp_scan on the diff to detect leaked secrets/keys/PII.\n2. Call dexmond_security_review to detect OWASP/CWE vulnerabilities.\n3. If SQL is present, call dexmond_sqlalpha_audit.\nSummarize findings by severity with exact remediations.\n\nDIFF:\n${pArgs.diff || ''}`,
+      'audit-sql-migration': `Call dexmond_sqlalpha_audit on the SQL below and report security_score, grade, missing ENABLE/FORCE RLS tables, permissive USING(true) policies, and RCE sinks:\n\n${pArgs.sql || ''}`,
+      'gdpr-ai-act-review': `Call dexmond_law_gdpr_screen on the document below and summarize GDPR article gaps, EU AI Act Art. 5 prohibited practices, Annex III high-risk triggers, and concrete compliance fixes:\n\n${pArgs.document || ''}`,
+      'compile-zero-trust-firewall': `Call dexmond_sentinel_policy_compile with default_inbound="deny" and these rules, then present warnings alongside both the compiled nftables_config and kubernetes_network_policy_yaml:\n\n${pArgs.rules_json || '[]'}`,
     };
     return send({
       jsonrpc: '2.0',
@@ -811,11 +855,11 @@ rl.on('line', async (line) => {
       jsonrpc: '2.0',
       id,
       result: {
-        tools: TOOLS.map(({ name, description, inputSchema, annotations }) => ({
-          name,
-          description,
-          inputSchema,
-          ...(annotations ? { annotations } : {}),
+        tools: TOOLS.map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: tool.inputSchema,
+          annotations: buildToolAnnotations(tool),
         })),
       },
     });

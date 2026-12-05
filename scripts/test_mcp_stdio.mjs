@@ -104,11 +104,19 @@ try {
 
   const init = responses.get(1)?.result;
   assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
-  assert.equal(init?.serverInfo?.version, '2.5.0');
+  assert.equal(init?.serverInfo?.version, '2.6.0');
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
   assert.equal(tools.length, 33, `Expected 33 tools, got ${tools.length}`);
+  for (const t of tools) {
+    assert.ok(t.annotations, `Tool ${t.name} missing MCP annotations`);
+    assert.equal(typeof t.annotations.title, 'string', `Tool ${t.name} missing annotations.title`);
+    assert.equal(typeof t.annotations.readOnlyHint, 'boolean', `Tool ${t.name} missing annotations.readOnlyHint`);
+    assert.equal(typeof t.annotations.destructiveHint, 'boolean', `Tool ${t.name} missing annotations.destructiveHint`);
+    assert.equal(typeof t.annotations.idempotentHint, 'boolean', `Tool ${t.name} missing annotations.idempotentHint`);
+    assert.equal(typeof t.annotations.openWorldHint, 'boolean', `Tool ${t.name} missing annotations.openWorldHint`);
+  }
   assert.ok(tools.some((t) => t.name === 'dexmond_discover_modules'));
   assert.ok(tools.some((t) => t.name === 'dexmond_prolab_local_bridge'));
   assert.ok(tools.some((t) => t.name === 'dexmond_sentinel_edge_bridge'));
@@ -132,7 +140,7 @@ try {
 
   const prompts = responses.get(3)?.result?.prompts || [];
   assert.equal(prompts.length, 4, `Expected 4 prompts, got ${prompts.length}`);
-  assert.ok(responses.get(4)?.result?.messages?.[0]?.content?.text?.includes('dexmond_sql_audit'));
+  assert.ok(responses.get(4)?.result?.messages?.[0]?.content?.text?.includes('dexmond_sqlalpha_audit'));
 
   const resources = responses.get(5)?.result?.resources || [];
   assert.equal(resources.length, 3, `Expected 3 resources, got ${resources.length}`);
