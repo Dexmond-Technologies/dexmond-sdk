@@ -174,6 +174,22 @@ export class DexmondUnifiedClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
+
+  mcpRequest(
+    method: string,
+    params?: Record<string, unknown>,
+    opts?: { requireAuth?: boolean; signReceipt?: boolean; protocolVersion?: string }
+  ): Promise<Record<string, unknown>>;
+  mcpInitialize(
+    clientInfo?: { name: string; version: string },
+    protocolVersion?: string
+  ): Promise<Record<string, unknown>>;
+  mcpListTools(): Promise<Array<Record<string, unknown>>>;
+  mcpCallTool<T = Record<string, unknown>>(
+    name: string,
+    args?: Record<string, unknown>,
+    opts?: { signReceipt?: boolean }
+  ): Promise<T>;
 }
 
 export default DexmondUnifiedClient;

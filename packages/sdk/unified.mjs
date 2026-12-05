@@ -339,6 +339,85 @@ export class DexmondUnifiedClient {
     return this.execute('I-08', params, opts);
   }
 
+  /**
+   * Send a stateless Streamable-HTTP MCP JSON-RPC 2.0 request to `POST /mcp` (MCP 2025-06-18).
+   * Credentials travel strictly in HTTP headers (`Authorization: Bearer`), never in tool arguments.
+   */
+  async mcpRequest(method, params = {}, { requireAuth = false, signReceipt = false, protocolVersion = '2025-06-18' } = {}) {
+    if (requireAuth && !this.apiKey) {
+      throw new DexmondError('Missing Dexmond API key. Set DEXMOND_API_KEY or pass { apiKey }.', {
+        status: 401,
+        code: 'missing_api_key',
+      });
+    }
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'MCP-Protocol-Version': protocolVersion,
+    };
+    if (this.apiKey) {
+      headers.Authorization = `Bearer ${this.apiKey}`;
+    }
+    if (signReceipt) {
+      headers['X-Dexmond-Sign-Receipt'] = 'true';
+    }
+    const payload = {
+      jsonrpc: '2.0',
+      id: crypto.randomUUID(),
+      method,
+      ...(params !== undefined ? { params } : {}),
+    };
+    const { res, json, text } = await fetchJsonWithTimeout(
+      `${this.baseUrl}/mcp`,
+      { method: 'POST', headers, body: JSON.stringify(payload) },
+      this.timeoutMs
+    );
+    if (!res.ok) {
+      throw new DexmondError(json?.error?.message || json?.message || `Dexmond MCP HTTP ${res.status}`, {
+        status: res.status,
+        code: json?.error?.code ? String(json.error.code) : `http_${res.status}`,
+        payload: json || text,
+      });
+    }
+    if (json?.error) {
+      throw new DexmondError(json.error.message || 'MCP JSON-RPC error', {
+        status: 400,
+        code: String(json.error.code ?? 'mcp_error'),
+        payload: json,
+      });
+    }
+    return json?.result ?? json;
+  }
+
+  /** Perform an unauthenticated MCP `initialize` handshake against `POST /mcp`. */
+  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.6.0' }, protocolVersion = '2025-06-18') {
+    return this.mcpRequest('initialize', { protocolVersion, capabilities: {}, clientInfo }, { requireAuth: false, protocolVersion });
+  }
+
+  /** List all annotated MCP tools exposed by `POST /mcp` (works without an API key). */
+  async mcpListTools() {
+    const res = await this.mcpRequest('tools/list', {}, { requireAuth: false });
+    return Array.isArray(res?.tools) ? res.tools : [];
+  }
+
+  /**
+   * Call a tool via Streamable-HTTP `POST /mcp`. Throws `DexmondError` when `isError` is true.
+   * Free meta-tools (e.g. `dexmond_discover_modules`) can be called without an API key.
+   */
+  async mcpCallTool(name, args = {}, { signReceipt = false } = {}) {
+    const requireAuth = name !== 'dexmond_discover_modules';
+    const result = await this.mcpRequest('tools/call', { name, arguments: args || {} }, { requireAuth, signReceipt });
+    if (result?.isError) {
+      const sc = result.structuredContent;
+      throw new DexmondError(sc?.message || sc?.error || `MCP tool ${name} returned error`, {
+        status: sc?.error === 'UNAUTHORIZED' ? 401 : (sc?.error === 'PLAN_UPGRADE_REQUIRED' || sc?.error === 'SERVICE_INTERNAL_ONLY' ? 403 : 400),
+        code: sc?.error || 'mcp_tool_error',
+        payload: result,
+      });
+    }
+    return result?.structuredContent ?? result;
+  }
+
   async _publicGet(path) {
     const { res, json, text } = await fetchJsonWithTimeout(
       `${this.baseUrl}${path}`,

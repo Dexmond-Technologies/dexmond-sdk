@@ -436,6 +436,110 @@ class DexmondUnifiedClient:
             idempotency_key=idempotency_key,
         )
 
+    # --- Stateless Streamable-HTTP MCP (POST /mcp, MCP 2025-06-18) ---
+
+    def mcp_request(
+        self,
+        method: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        require_auth: bool = False,
+        sign_receipt: bool = False,
+        protocol_version: str = "2025-06-18",
+    ) -> Dict[str, Any]:
+        """Send a JSON-RPC 2.0 request to Streamable-HTTP `POST /mcp` (credentials in headers only)."""
+        if require_auth and not self.api_key:
+            raise DexmondAPIError("Missing Dexmond API key. Set DEXMOND_API_KEY or pass api_key.", status=401)
+        headers: Dict[str, str] = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": _USER_AGENT,
+            "MCP-Protocol-Version": protocol_version,
+        }
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        if sign_receipt:
+            headers["X-Dexmond-Sign-Receipt"] = "true"
+        payload: Dict[str, Any] = {
+            "jsonrpc": "2.0",
+            "id": f"dxmcp-{secrets.token_hex(8)}",
+            "method": method,
+        }
+        if params is not None:
+            payload["params"] = params
+        req = urllib.request.Request(
+            f"{self.base_url}/mcp",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                parsed = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_doc = json.loads(raw)
+            except Exception:
+                err_doc = None
+            msg = (
+                (err_doc.get("error", {}).get("message") if isinstance(err_doc.get("error"), dict) else err_doc.get("message"))
+                if isinstance(err_doc, dict)
+                else f"Dexmond MCP HTTP {exc.code}"
+            )
+            raise DexmondAPIError(str(msg or f"Dexmond MCP HTTP {exc.code}"), status=exc.code, payload=err_doc or raw) from exc
+        if isinstance(parsed, dict) and parsed.get("error"):
+            err = parsed["error"]
+            raise DexmondAPIError(str(err.get("message", "MCP JSON-RPC error")), status=400, payload=parsed)
+        return parsed.get("result", parsed) if isinstance(parsed, dict) else {"result": parsed}
+
+    def mcp_initialize(
+        self,
+        client_info: Optional[Dict[str, str]] = None,
+        *,
+        protocol_version: str = "2025-06-18",
+    ) -> Dict[str, Any]:
+        """Perform an unauthenticated MCP `initialize` handshake against `POST /mcp`."""
+        return self.mcp_request(
+            "initialize",
+            {
+                "protocolVersion": protocol_version,
+                "capabilities": {},
+                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.6.0"},
+            },
+            require_auth=False,
+            protocol_version=protocol_version,
+        )
+
+    def mcp_list_tools(self) -> List[Dict[str, Any]]:
+        """List all annotated MCP tools exposed by `POST /mcp` (no API key required)."""
+        res = self.mcp_request("tools/list", {}, require_auth=False)
+        tools = res.get("tools", [])
+        return tools if isinstance(tools, list) else []
+
+    def mcp_call_tool(
+        self,
+        name: str,
+        arguments: Optional[Dict[str, Any]] = None,
+        *,
+        sign_receipt: bool = False,
+    ) -> Dict[str, Any]:
+        """Call a tool via Streamable-HTTP `POST /mcp`. Raises `DexmondAPIError` on `isError`."""
+        require_auth = name != "dexmond_discover_modules"
+        result = self.mcp_request(
+            "tools/call",
+            {"name": name, "arguments": arguments or {}},
+            require_auth=require_auth,
+            sign_receipt=sign_receipt,
+        )
+        if result.get("isError"):
+            sc = result.get("structuredContent") if isinstance(result.get("structuredContent"), dict) else {}
+            code = sc.get("error", "")
+            status = 401 if code == "UNAUTHORIZED" else (403 if code in ("PLAN_UPGRADE_REQUIRED", "SERVICE_INTERNAL_ONLY") else 400)
+            raise DexmondAPIError(str(sc.get("message") or code or f"MCP tool {name} returned error"), status=status, payload=result)
+        sc = result.get("structuredContent")
+        return sc if isinstance(sc, dict) else result
+
     def _request(
         self,
         method: str,
