@@ -3,11 +3,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import platform
+import stat
 import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
+from . import __version__
 from .client import DexmondAPIError, DexmondClient
+
+USER_AGENT = f"dexmond-sdk-python/{__version__}"
 
 
 def _read_text(value: Optional[str], file_path: Optional[str]) -> str:
@@ -20,16 +30,186 @@ def _read_text(value: Optional[str], file_path: Optional[str]) -> str:
     raise SystemExit("Provide text argument, --file, or pipe stdin.")
 
 
+def _is_loopback_url(raw_url: str) -> bool:
+    try:
+        u = urllib.parse.urlparse(raw_url.strip())
+        if u.scheme not in ("http", "https"):
+            return False
+        if u.username or u.password:
+            return False
+        host = (u.hostname or "").lower()
+        return host in ("127.0.0.1", "localhost", "::1")
+    except Exception:
+        return False
+
+
+def _probe_url(url: str, timeout: float = 5.0) -> Dict[str, Any]:
+    t0 = time.monotonic()
+    req = urllib.request.Request(
+        url,
+        headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = None
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                pass
+            return {
+                "reachable": True,
+                "status": resp.status,
+                "ok": 200 <= resp.status < 300,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+                "json": parsed,
+            }
+    except urllib.error.HTTPError as exc:
+        return {
+            "reachable": True,
+            "status": exc.code,
+            "ok": False,
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "error": str(exc),
+        }
+    except Exception as exc:
+        return {
+            "reachable": False,
+            "status": 0,
+            "ok": False,
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "error": str(exc),
+        }
+
+
+def _run_doctor(client: DexmondClient) -> Dict[str, Any]:
+    checks: List[Dict[str, Any]] = []
+    checks.append({
+        "check": "python_runtime",
+        "status": "pass" if sys.version_info >= (3, 9) else "fail",
+        "version": platform.python_version(),
+        "note": "Zero-dependency stdlib urllib runtime",
+    })
+
+    # API key & config permissions audit (NEVER prints secret values)
+    cfg_path = Path(os.environ.get("DEXMOND_CONFIG_PATH") or (Path.home() / ".dexmond" / "config.json"))
+    cfg_perms: Optional[str] = None
+    if cfg_path.exists():
+        try:
+            mode = stat.S_IMODE(cfg_path.stat().st_mode)
+            cfg_perms = f"0{mode:o}"
+        except Exception:
+            pass
+    key = client.api_key or ""
+    valid_fmt = key.startswith("dx_live_")
+    checks.append({
+        "check": "api_key_config",
+        "status": "pass" if valid_fmt else "warn",
+        "configured": bool(key),
+        "source": "env:DEXMOND_API_KEY" if os.environ.get("DEXMOND_API_KEY") else (str(cfg_path) if cfg_path.exists() else "none"),
+        "config_permissions": cfg_perms,
+        "note": (
+            f"Key present; tighten {cfg_path} to chmod 0600"
+            if (valid_fmt and cfg_perms and cfg_perms != "0600")
+            else ("API key configured (prefix dx_live_)" if valid_fmt else "Not set — set DEXMOND_API_KEY or register free at https://dexmond.com/register.php")
+        ),
+    })
+
+    # Live commercial module discovery
+    modules_url = f"{client.base_url.rstrip('/')}/api/v1/modules.php"
+    mp = _probe_url(modules_url, timeout=6.0)
+    mj = mp.get("json") or {}
+    checks.append({
+        "check": "commercial_module_discovery",
+        "status": "pass" if (mp["ok"] and mj.get("ok")) else "fail",
+        "url": modules_url,
+        "http_status": mp["status"],
+        "latency_ms": mp["latency_ms"],
+        "module_count": mj.get("module_count"),
+        "latest_mcp": mj.get("mcp_package"),
+        "latest_sdks": mj.get("sdk_packages"),
+    })
+
+    # Optional Unified API health
+    unified_base = (os.environ.get("DEXMOND_UNIFIED_API_URL") or "https://api.dexmond.com").rstrip("/")
+    up = _probe_url(f"{unified_base}/v1/health", timeout=5.0)
+    uj = up.get("json") or {}
+    checks.append({
+        "check": "unified_api_health",
+        "status": "pass" if up["ok"] else "warn",
+        "url": f"{unified_base}/v1/health",
+        "http_status": up["status"],
+        "latency_ms": up["latency_ms"],
+        "api_version": uj.get("version") or uj.get("api_version"),
+        "note": "Unified API reachable" if up["ok"] else "Optional Unified API /v1/health not active at this endpoint",
+    })
+
+    # Optional loopback edge bridges (strictly SSRF-safe loopback-only)
+    for label, env_var, default_url in (
+        ("prolab_local_bridge", "PROLAB_BRIDGE_URL", "http://127.0.0.1:18765"),
+        ("sentinel_edge_bridge", "SENTINEL_BRIDGE_URL", "http://127.0.0.1:18766"),
+    ):
+        raw = (os.environ.get(env_var) or default_url).rstrip("/")
+        if not _is_loopback_url(raw):
+            checks.append({
+                "check": label,
+                "status": "fail",
+                "url": raw,
+                "note": f"SSRF_BLOCKED: {env_var} must target loopback only (127.0.0.1/localhost/[::1])",
+            })
+            continue
+        bp = _probe_url(f"{raw}/v1/health", timeout=1.5)
+        bj = bp.get("json") or {}
+        checks.append({
+            "check": label,
+            "status": "pass" if bp["ok"] else "info",
+            "url": f"{raw}/v1/health",
+            "running": bp["ok"],
+            "latency_ms": bp["latency_ms"],
+            "version": bj.get("version"),
+            "mutations_enabled": bj.get("mutations_enabled") if "mutations_enabled" in bj else bj.get("enforce_enabled"),
+            "note": "Local loopback bridge online" if bp["ok"] else "Not running locally (optional)",
+        })
+
+    if valid_fmt:
+        try:
+            echo = client.echo()
+            checks.append({
+                "check": "authenticated_balance",
+                "status": "pass" if echo.get("ok") else "fail",
+                "plan": echo.get("plan") or (echo.get("data") or {}).get("plan"),
+                "available_credits": echo.get("available_credits") or (echo.get("data") or {}).get("available_credits"),
+            })
+        except DexmondAPIError as exc:
+            checks.append({"check": "authenticated_balance", "status": "fail", "http_status": exc.status, "error": str(exc)})
+
+    failed = sum(1 for c in checks if c["status"] == "fail")
+    return {
+        "ok": failed == 0,
+        "cli_version": __version__,
+        "passed": sum(1 for c in checks if c["status"] == "pass"),
+        "warnings": sum(1 for c in checks if c["status"] == "warn"),
+        "failed": failed,
+        "checks": checks,
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="dexmond-py",
-        description="Dexmond Commercial API CLI (EU-hosted security, DLP, Prompt Guard, Malware IOC, SQL/RLS & GDPR/AI Act).",
+        description=f"Dexmond Commercial & Unified API CLI v{__version__} (EU-hosted security, DLP, Prompt Guard, Malware IOC, SQL/RLS, GDPR/AI Act & Local Bridge Diagnostics).",
     )
     parser.add_argument("--demo", action="store_true", help="Use zero-signup public /api/demo.php endpoint (rate-limited)")
     parser.add_argument("--api-key", default=None, help="Dexmond dx_live_... API key (or set DEXMOND_API_KEY)")
     parser.add_argument("--base-url", default=None, help="Override API base URL (default: https://dexmond.com)")
 
     sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("doctor", help="Verify Python runtime, API key, live module discovery, Unified API & local loopback bridges")
+
+    p_mods = sub.add_parser("modules", help="Discover live Dexmond operational modules & safety classifications (no key required)")
+    p_mods.add_argument("module_id", nargs="?", default=None, help="Optional module_id (e.g. sentinel, prolab, shield)")
+
     sub.add_parser("status", help="Fetch live Dexmond platform telemetry")
 
     p_pg = sub.add_parser("prompt-guard", help="Scan text for prompt injection, jailbreaks & smuggling")
@@ -57,7 +237,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     client = DexmondClient(api_key=args.api_key, base_url=args.base_url)
 
     try:
-        if args.cmd == "status":
+        if args.cmd == "doctor":
+            report = _run_doctor(client)
+            print(json.dumps(report, indent=2))
+            return 0 if report["ok"] else 1
+        elif args.cmd == "modules":
+            res = client.get_module(args.module_id) if args.module_id else client.list_modules()
+        elif args.cmd == "status":
             res = client.status()
         elif args.cmd == "prompt-guard":
             text = _read_text(args.text, args.file)

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dexmond-sdk"
-version = "3.5.1"
+version = "3.5.2"
 description = "Official zero-dependency Python SDK, Unified API v1.4 Client, CLI, FastAPI/LangChain Middleware & Model-Agnostic LLM Tool Adapters (Claude, Gemini, OpenAI, MCP) for the Dexmond Operational Infrastructure."
 readme = "README.md"
 requires-python = ">=3.9"
