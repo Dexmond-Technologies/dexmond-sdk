@@ -229,11 +229,6 @@ export class DexmondClient {
     return this.unified(opts).compileSentinelPolicy(params, opts);
   }
 
-  /** E-08 (neuropilot-sim-eval) via Unified API v1.4. */
-  async evaluateNeuropilotSim(params, opts = {}) {
-    return this.unified(opts).evaluateNeuropilotSim(params, opts);
-  }
-
   async call(service, operation, input = {}, opts = {}) {
     const idemKey = opts.idempotencyKey || ('dxsdk-' + crypto.randomBytes(12).toString('hex'));
     const body = JSON.stringify({

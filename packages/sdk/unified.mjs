@@ -12,7 +12,6 @@
  *       I-05 drone-mission-validate    (validateDroneMission)
  *       I-06 drone-route-plan          (planDroneRoute)
  *       I-08 sentinel-policy-compile   (compileSentinelPolicy)
- *       E-08 neuropilot-sim-eval       (evaluateNeuropilotSim)
  */
 import crypto from 'node:crypto';
 import { DexmondError } from './errors.mjs';
@@ -338,20 +337,6 @@ export class DexmondUnifiedClient {
   /** I-08 (`sentinel-policy-compile` / `sentinel.policy_compile`): Sentinel 2.0 firewall & K8s NetworkPolicy compiler. */
   async compileSentinelPolicy(params, opts = {}) {
     return this.execute('I-08', params, opts);
-  }
-
-  /** E-08 (`neuropilot-sim-eval`): NeuroPilot-X Runtime Assurance (RTA) deterministic kinematic simulation evaluator. */
-  async evaluateNeuropilotSim(params, opts = {}) {
-    if (opts.wait === true) {
-      const submitted = await this.execute('E-08', params, { ...opts, async: true });
-      const jobId = submitted.job_id || submitted.id;
-      if (!jobId) return submitted;
-      return this.waitForJob(jobId, {
-        pollIntervalMs: opts.pollIntervalMs,
-        timeoutMs: opts.waitTimeoutMs,
-      });
-    }
-    return this.execute('E-08', params, opts);
   }
 
   async _publicGet(path) {

@@ -116,26 +116,6 @@ export interface SentinelPolicyCompileParams {
   pod_selector?: Record<string, string>;
 }
 
-export interface NeuropilotSimEvalParams {
-  waypoints: Point3D[];
-  obstacles?: SphericalObstacle[];
-  rta_limits?: {
-    max_velocity_mps?: number;
-    min_altitude_m?: number;
-    max_altitude_m?: number;
-    min_obstacle_clearance_m?: number;
-  };
-  wind_mps?: number;
-  sensor_drift_m?: number;
-  seed?: number;
-}
-
-export interface NeuropilotSimEvalOptions extends UnifiedExecuteOptions {
-  wait?: boolean;
-  pollIntervalMs?: number;
-  waitTimeoutMs?: number;
-}
-
 export interface UnifiedExecuteResponse<T = Record<string, unknown>> {
   ok: boolean;
   plan?: string;
@@ -194,7 +174,6 @@ export class DexmondUnifiedClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
-  evaluateNeuropilotSim(params: NeuropilotSimEvalParams, opts?: NeuropilotSimEvalOptions): Promise<UnifiedExecuteResponse>;
 }
 
 export default DexmondUnifiedClient;

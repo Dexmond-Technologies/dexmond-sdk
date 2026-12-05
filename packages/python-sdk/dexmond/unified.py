@@ -436,59 +436,6 @@ class DexmondUnifiedClient:
             idempotency_key=idempotency_key,
         )
 
-    def evaluate_neuropilot_sim(
-        self,
-        waypoints: List[Dict[str, Any]],
-        *,
-        obstacles: Optional[List[Dict[str, Any]]] = None,
-        rta_limits: Optional[Dict[str, Any]] = None,
-        wind_mps: Optional[float] = None,
-        sensor_drift_m: Optional[float] = None,
-        seed: Optional[int] = None,
-        sign_receipt: bool = False,
-        dry_run: bool = False,
-        async_mode: bool = False,
-        wait: bool = False,
-        poll_interval: float = 0.15,
-        wait_timeout: float = 60.0,
-        idempotency_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
-        """E-08 (`neuropilot-sim-eval`): NeuroPilot-X Runtime Assurance (RTA) deterministic kinematic simulation evaluator."""
-        params: Dict[str, Any] = {"waypoints": waypoints}
-        if obstacles is not None:
-            params["obstacles"] = obstacles
-        if rta_limits is not None:
-            params["rta_limits"] = rta_limits
-        if wind_mps is not None:
-            params["wind_mps"] = wind_mps
-        if sensor_drift_m is not None:
-            params["sensor_drift_m"] = sensor_drift_m
-        if seed is not None:
-            params["seed"] = seed
-
-        if wait:
-            submitted = self.execute(
-                "E-08",
-                params,
-                sign_receipt=sign_receipt,
-                dry_run=dry_run,
-                async_mode=True,
-                idempotency_key=idempotency_key,
-            )
-            job_id = submitted.get("job_id") or submitted.get("id")
-            if not job_id:
-                return submitted
-            return self.wait_for_job(str(job_id), poll_interval=poll_interval, timeout=wait_timeout)
-
-        return self.execute(
-            "E-08",
-            params,
-            sign_receipt=sign_receipt,
-            dry_run=dry_run,
-            async_mode=async_mode,
-            idempotency_key=idempotency_key,
-        )
-
     def _request(
         self,
         method: str,

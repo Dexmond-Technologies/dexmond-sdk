@@ -155,7 +155,7 @@ try {
   const unifiedMods = await discoverModules({ baseUrl });
   assert.equal(unifiedMods.ok, true);
   assert.equal(unifiedMods.model_agnostic, true);
-  assert.equal(unifiedMods.operation_count, 22);
+  assert.equal(unifiedMods.operation_count, 21);
   assert.ok(unifiedMods.modules.some((m) => m.module_id === 'autodrone-rta'));
   assert.ok(unifiedMods.modules.some((m) => m.module_id === 'android-prolab'));
   assert.ok(unifiedMods.internal_only_excluded.includes('dexvault'));
@@ -165,9 +165,9 @@ try {
   assert.equal(sentinelMod.operation_count, 3);
 
   // Adapters also translate unified /v1/modules seamlessly
-  assert.equal(toAnthropicTools(unifiedMods).length, 22);
-  assert.equal(toGeminiFunctionDeclarations(unifiedMods)[0].functionDeclarations.length, 22);
-  assert.equal(toOpenAITools(unifiedMods).length, 22);
+  assert.equal(toAnthropicTools(unifiedMods).length, 21);
+  assert.equal(toGeminiFunctionDeclarations(unifiedMods)[0].functionDeclarations.length, 21);
+  assert.equal(toOpenAITools(unifiedMods).length, 21);
 
   // Backward-compatible commerce /api/v1/modules.php discovery via discoverModules
   const legacyMods = await discoverModules({ baseUrl: 'https://dexmond.com' });
@@ -177,7 +177,7 @@ try {
   // 2. /v1/tools?format=openai|claude|gemini|mcp (+ filters + validation)
   const openaiTools = await fetchTools({ baseUrl, format: 'openai' });
   assert.equal(openaiTools.ok, true);
-  assert.equal(openaiTools.tool_count, 22);
+  assert.equal(openaiTools.tool_count, 21);
   assert.equal(openaiTools.tools[0].type, 'function');
 
   const claudeTools = await starterClient.fetchTools({ format: 'claude', module: 'android-prolab' });
@@ -204,10 +204,10 @@ try {
   // 3. /v1/billing/economics
   const econ = await getBillingEconomics({ baseUrl });
   assert.equal(econ.currency, 'EUR');
-  assert.equal(econ.service_count, 22);
+  assert.equal(econ.service_count, 21);
   assert.equal(econ.plans.length, 3);
   const econViaClient = await starterClient.getBillingEconomics();
-  assert.equal(econViaClient.service_count, 22);
+  assert.equal(econViaClient.service_count, 21);
 
   // 4. B-12 verifyPilotRelease (valid simulation + Gate 7 aircraft refusal)
   const artifactBuf = Buffer.from('neuropilot-x-v3.5-sim-artifact', 'utf8');
@@ -339,37 +339,33 @@ try {
   assert.ok(i08.output.compiled.kubernetes.includes('kind: NetworkPolicy'));
   assert.ok(i08.output.compiled.ufw.includes('ufw default deny incoming'));
 
-  // 8. E-08 evaluateNeuropilotSim (sync + async wait: true)
-  const simParams = {
-    waypoints: [
-      { x: 0, y: 0, z: 12 },
-      { x: 15, y: 0, z: 12 },
-      { x: 15, y: 15, z: 12 },
-    ],
-    obstacles: [{ x: 30, y: 30, z: 12, radius_m: 2 }],
-    wind_mps: 2.0,
-    sensor_drift_m: 0.2,
-    seed: 20261205,
+  // 8. Async /v1/jobs submission + waitForJob via I-06 planDroneRoute, plus removed E-08 400 UNKNOWN_SERVICE check
+  const routeJobParams = {
+    start: { x: 0, y: 0, z: 10 },
+    goal: { x: 20, y: 0, z: 10 },
+    obstacles: [obstacle],
+    bounds: { min_x: -5, max_x: 25, min_y: -15, max_y: 15, min_z: 2, max_z: 25 },
+    resolution_m: 2.0,
+    clearance_m: 2.5,
   };
-  const e08Sync = await entClient.evaluateNeuropilotSim(simParams);
-  assert.equal(e08Sync.ok, true);
-  assert.equal(e08Sync.service_id, 'E-08');
-  assert.equal(e08Sync.output.simulation_only, true);
-  assert.equal(e08Sync.output.flight_certified, false);
-  assert.equal(e08Sync.output.krittr_ip_exposed, false);
-  assert.equal(e08Sync.output.qualification_summary.legs_completed, 2);
+  const i06Submitted = await proClient.submitJob('I-06', routeJobParams);
+  assert.ok(i06Submitted.job_id);
+  const i06Async = await proClient.waitForJob(i06Submitted.job_id);
+  assert.equal(i06Async.status, 'completed');
+  assert.equal(i06Async.service_id, 'I-06');
+  assert.equal(i06Async.output.path_found, true);
+  assert.equal(i06Async.output.simulation_only, true);
 
-  const e08Async = await entClient.evaluateNeuropilotSim(simParams, { wait: true });
-  assert.equal(e08Async.status, 'completed');
-  assert.equal(e08Async.service_id, 'E-08');
-  assert.equal(e08Async.output.seed, 20261205);
-  assert.equal(e08Async.output.qualification_summary.legs_completed, 2);
+  await assert.rejects(
+    () => entClient.execute('E-08', { waypoints: [{ x: 0, y: 0, z: 10 }] }),
+    (err) => err instanceof DexmondError && err.status === 400 && err.code === 'UNKNOWN_SERVICE'
+  );
 
   // 9. DexmondClient unified delegators work cleanly without breaking legacy baseUrl
   const hybridClient = new DexmondClient({ apiKey: starterKey, unifiedBaseUrl: baseUrl });
   assert.equal(hybridClient.baseUrl, 'https://dexmond.com');
   const viaHybrid = await hybridClient.getBillingEconomics();
-  assert.equal(viaHybrid.service_count, 22);
+  assert.equal(viaHybrid.service_count, 21);
   const b12ViaHybrid = await hybridClient.verifyPilotRelease({
     manifest: { pilot_name: 'hybrid-check', version: '1.0.0', stage: 'simulation', artifact_sha256: artifactSha },
     target_environment: 'simulation',
@@ -389,7 +385,7 @@ try {
   });
   const mcpDisc = JSON.parse(mcpResp.get(1).result.content[0].text);
   assert.equal(mcpResp.get(1).result.isError, false);
-  assert.equal(mcpDisc.tool_count, 4);
+  assert.equal(mcpDisc.tool_count, 3);
 
   const mcpB12 = JSON.parse(mcpResp.get(2).result.content[0].text);
   assert.equal(mcpResp.get(2).result.isError, false);
@@ -406,7 +402,7 @@ try {
   console.log(
     `JS UNIFIED API v1.4 E2E PASS: /v1/modules (${unifiedMods.operation_count} ops), `
     + `/v1/tools (openai=${openaiTools.tool_count}, claude=${claudeTools.tool_count}, gemini=${geminiTools.tool_count}, mcp=${mcpTools.tool_count}), `
-    + `/v1/billing/economics (${econ.service_count} svcs), B-12, B-13, I-05, I-06, I-08, E-08 (sync+async), & MCP v2.3.0 live stdio calls verified on ${baseUrl}`
+    + `/v1/billing/economics (${econ.service_count} svcs), B-12, B-13, I-05, I-06 (sync+async), I-08, E-08 removed (400 UNKNOWN_SERVICE), & MCP v2.3.0 live stdio calls verified on ${baseUrl}`
   );
 } finally {
   gw.server.close();

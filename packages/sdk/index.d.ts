@@ -6,8 +6,6 @@ import type {
   DroneMissionValidateParams,
   DroneRoutePlanParams,
   FetchToolsOptions,
-  NeuropilotSimEvalOptions,
-  NeuropilotSimEvalParams,
   PilotReleaseVerifyParams,
   SentinelPolicyCompileParams,
   UnifiedClientOptions,
@@ -129,7 +127,6 @@ export class DexmondClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
-  evaluateNeuropilotSim(params: NeuropilotSimEvalParams, opts?: NeuropilotSimEvalOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
 }
 export default DexmondClient;
 
@@ -155,8 +152,6 @@ export {
   type DroneRoutePlanParams,
   type SentinelPolicyRule,
   type SentinelPolicyCompileParams,
-  type NeuropilotSimEvalParams,
-  type NeuropilotSimEvalOptions,
   type UnifiedExecuteResponse,
   type BillingEconomicsResponse,
 } from './unified.js';

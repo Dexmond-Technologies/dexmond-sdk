@@ -327,9 +327,6 @@ class DexmondClient:
     def compile_sentinel_policy(self, rules: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
         return self.unified().compile_sentinel_policy(rules, **kwargs)
 
-    def evaluate_neuropilot_sim(self, waypoints: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
-        return self.unified().evaluate_neuropilot_sim(waypoints, **kwargs)
-
     def _request(
         self,
         method: str,

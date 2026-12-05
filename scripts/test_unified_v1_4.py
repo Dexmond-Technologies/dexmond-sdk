@@ -139,7 +139,7 @@ def main() -> None:
         mods = discover_modules(base_url=base_url)
         assert mods["ok"] is True
         assert mods["model_agnostic"] is True
-        assert mods["operation_count"] == 22
+        assert mods["operation_count"] == 21
         assert any(m["module_id"] == "autodrone-rta" for m in mods["modules"])
         assert "dexvault" in mods["internal_only_excluded"]
 
@@ -148,9 +148,9 @@ def main() -> None:
         assert sentinel_mod["operation_count"] == 3
 
         # Adapters also work directly on unified /v1/modules response
-        assert len(to_anthropic_tools(mods)) == 22
-        assert len(to_gemini_tools(mods)[0]["functionDeclarations"]) == 22
-        assert len(to_openai_tools(mods)) == 22
+        assert len(to_anthropic_tools(mods)) == 21
+        assert len(to_gemini_tools(mods)[0]["functionDeclarations"]) == 21
+        assert len(to_openai_tools(mods)) == 21
 
         # Backward-compat live commerce /api/v1/modules.php discovery
         legacy_mods = discover_modules(base_url="https://dexmond.com")
@@ -158,7 +158,7 @@ def main() -> None:
 
         # 2. /v1/tools?format=openai|claude|gemini|mcp (+ filters + validation)
         openai_tools = fetch_tools(base_url=base_url, format="openai")
-        assert openai_tools["ok"] is True and openai_tools["tool_count"] == 22
+        assert openai_tools["ok"] is True and openai_tools["tool_count"] == 21
         assert openai_tools["tools"][0]["type"] == "function"
 
         claude_tools = starter.fetch_tools(format="claude", module="android-prolab")
@@ -182,9 +182,9 @@ def main() -> None:
         # 3. /v1/billing/economics
         econ = get_billing_economics(base_url=base_url)
         assert econ["currency"] == "EUR"
-        assert econ["service_count"] == 22
+        assert econ["service_count"] == 21
         assert len(econ["plans"]) == 3
-        assert starter.get_billing_economics()["service_count"] == 22
+        assert starter.get_billing_economics()["service_count"] == 21
 
         # 4. B-12 verify_pilot_release (valid simulation + Gate 7 real_aircraft refusal)
         artifact_bytes = b"neuropilot-x-python-sdk-v3.5-artifact"
@@ -315,38 +315,36 @@ def main() -> None:
         assert "kind: NetworkPolicy" in i08["output"]["compiled"]["kubernetes"]
         assert "ufw default deny incoming" in i08["output"]["compiled"]["ufw"]
 
-        # 8. E-08 evaluate_neuropilot_sim (sync + wait=True async job polling)
-        sim_wps = [{"x": 0, "y": 0, "z": 12}, {"x": 15, "y": 0, "z": 12}, {"x": 15, "y": 15, "z": 12}]
-        e08_sync = ent.evaluate_neuropilot_sim(
-            waypoints=sim_wps,
-            obstacles=[{"x": 30, "y": 30, "z": 12, "radius_m": 2}],
-            wind_mps=2.0,
-            sensor_drift_m=0.2,
-            seed=20261205,
+        # 8. Async /v1/jobs submission + wait_for_job via I-06 plan_drone_route, plus removed E-08 400 UNKNOWN_SERVICE check
+        i06_submitted = pro.submit_job(
+            "I-06",
+            {
+                "start": {"x": 0, "y": 0, "z": 10},
+                "goal": {"x": 20, "y": 0, "z": 10},
+                "obstacles": [obstacle],
+                "bounds": {"min_x": -5, "max_x": 25, "min_y": -15, "max_y": 15, "min_z": 2, "max_z": 25},
+                "resolution_m": 2.0,
+                "clearance_m": 2.5,
+            },
         )
-        assert e08_sync["ok"] is True
-        assert e08_sync["service_id"] == "E-08"
-        assert e08_sync["output"]["simulation_only"] is True
-        assert e08_sync["output"]["flight_certified"] is False
-        assert e08_sync["output"]["krittr_ip_exposed"] is False
-        assert e08_sync["output"]["qualification_summary"]["legs_completed"] == 2
+        assert i06_submitted.get("job_id")
+        i06_async = pro.wait_for_job(str(i06_submitted["job_id"]))
+        assert i06_async["status"] == "completed"
+        assert i06_async["service_id"] == "I-06"
+        assert i06_async["output"]["path_found"] is True
+        assert i06_async["output"]["simulation_only"] is True
 
-        e08_async = ent.evaluate_neuropilot_sim(
-            waypoints=sim_wps,
-            wind_mps=2.0,
-            sensor_drift_m=0.2,
-            seed=20261205,
-            wait=True,
-        )
-        assert e08_async["status"] == "completed"
-        assert e08_async["service_id"] == "E-08"
-        assert e08_async["output"]["seed"] == 20261205
-        assert e08_async["output"]["qualification_summary"]["legs_completed"] == 2
+        try:
+            ent.execute("E-08", {"waypoints": [{"x": 0, "y": 0, "z": 10}]})
+            raise AssertionError("Expected 400 UNKNOWN_SERVICE for removed E-08")
+        except DexmondAPIError as exc:
+            assert exc.status == 400
+            assert "UNKNOWN_SERVICE" in str(exc) or (isinstance(exc.payload, dict) and exc.payload.get("error") == "UNKNOWN_SERVICE")
 
         # 9. DexmondClient delegators preserve legacy base_url while supporting unified v1.4
         hybrid = DexmondClient(api_key=keys["starter"], unified_base_url=base_url)
         assert hybrid.base_url == "https://dexmond.com"
-        assert hybrid.get_billing_economics()["service_count"] == 22
+        assert hybrid.get_billing_economics()["service_count"] == 21
         b12_hybrid = hybrid.verify_pilot_release(
             manifest={"pilot_name": "py-hybrid", "version": "1.0.0", "stage": "simulation", "artifact_sha256": artifact_sha},
             target_environment="simulation",
@@ -358,7 +356,7 @@ def main() -> None:
             f"/v1/tools (openai={openai_tools['tool_count']}, claude={claude_tools['tool_count']}, "
             f"gemini={gemini_tools['tool_count']}, mcp={mcp_tools['tool_count']}), "
             f"/v1/billing/economics ({econ['service_count']} svcs), "
-            f"B-12, B-13, I-05, I-06, I-08, & E-08 (sync+async) verified on {base_url}"
+            f"B-12, B-13, I-05, I-06 (sync+async), I-08, & E-08 removed (400 UNKNOWN_SERVICE) verified on {base_url}"
         )
     finally:
         proc.terminate()
