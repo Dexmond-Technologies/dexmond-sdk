@@ -227,6 +227,34 @@ class DexmondClient:
             extra_headers={"Idempotency-Key": idem},
         )
 
+    def list_modules(
+        self,
+        *,
+        module: Optional[str] = None,
+        category: Optional[str] = None,
+        access_class: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Discover verified Dexmond operational modules & access classes (/api/v1/modules.php)."""
+        params = {}
+        if module:
+            params["module"] = module
+        if category:
+            params["category"] = category
+        if access_class:
+            params["access_class"] = access_class
+        qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+        req = urllib.request.Request(
+            f"{self.base_url}/api/v1/modules.php{qs}",
+            headers={"Accept": "application/json", "User-Agent": "dexmond-sdk-python/3.4.0"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def get_module(self, module_id: str) -> Optional[Dict[str, Any]]:
+        mods = self.list_modules(module=module_id).get("modules") or []
+        return mods[0] if mods else None
+
     def _request(
         self,
         method: str,
@@ -239,6 +267,7 @@ class DexmondClient:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {
             "Content-Type": "application/json",
+            "User-Agent": "dexmond-sdk-python/3.4.0",
             "X-API-Key": self.api_key,
             **(extra_headers or {}),
         }

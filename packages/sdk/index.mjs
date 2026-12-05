@@ -72,6 +72,25 @@ export class DexmondClient {
       policyCompile: (input) => this.call('sentinel', 'policy_compile', input),
     };
 
+    // Public Model-Agnostic Module Discovery (/api/v1/modules.php — works with or without API key)
+    this.modules = {
+      list: async (filters = {}) => {
+        const qs = new URLSearchParams();
+        if (filters.module) qs.set('module', String(filters.module));
+        if (filters.category) qs.set('category', String(filters.category));
+        if (filters.access_class) qs.set('access_class', String(filters.access_class));
+        const suffix = qs.toString() ? `?${qs.toString()}` : '';
+        const res = await fetch(`${this.baseUrl}/api/v1/modules.php${suffix}`, { headers: { Accept: 'application/json' } });
+        const json = await res.json();
+        if (!res.ok || json.ok === false) throw new DexmondError(json?.error || `HTTP ${res.status}`, { status: res.status });
+        return json;
+      },
+      get: async (moduleId) => {
+        const data = await this.modules.list({ module: moduleId });
+        return (data.modules || [])[0] || null;
+      },
+    };
+
     // STRICTLY ANALYSIS-ONLY (no trade execution, not financial advice)
     this.intellidex = {
       analyze: (input) => this.call('intellidex', 'analyze', input),
@@ -213,3 +232,14 @@ export {
   wrapNextHandler,
   createVercelAiMiddleware,
 } from './middleware.mjs';
+
+export {
+  toAnthropicTools,
+  toGeminiFunctionDeclarations,
+  toOpenAITools,
+  parseDexmondToolName,
+  executeLlmToolCall,
+  handleAnthropicToolUse,
+  handleGeminiFunctionCall,
+  handleOpenAIToolCall,
+} from './adapters.mjs';

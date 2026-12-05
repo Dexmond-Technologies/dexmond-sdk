@@ -1,7 +1,7 @@
 {
   "name": "@dexmond/sdk",
-  "version": "3.3.0",
-  "description": "Official zero-dependency JavaScript/TypeScript SDK, CLI & AI/Web Middleware (Express, Next.js, Vercel AI SDK) for the Dexmond Commercial API Platform.",
+  "version": "3.4.0",
+  "description": "Official zero-dependency JS/TS SDK, CLI, AI/Web Middleware & Model-Agnostic LLM Tool Adapters (Claude, Gemini, OpenAI) for the Dexmond Operational Infrastructure.",
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",
@@ -13,6 +13,10 @@
     "./middleware": {
       "types": "./middleware.d.ts",
       "import": "./middleware.mjs"
+    },
+    "./adapters": {
+      "types": "./adapters.d.ts",
+      "import": "./adapters.mjs"
     }
   },
   "bin": {
@@ -23,6 +27,8 @@
     "index.d.ts",
     "middleware.mjs",
     "middleware.d.ts",
+    "adapters.mjs",
+    "adapters.d.ts",
     "bin/",
     "README.md",
     "LICENSE"

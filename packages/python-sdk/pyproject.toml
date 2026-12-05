@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dexmond-sdk"
-version = "3.3.0"
-description = "Official zero-dependency Python SDK, CLI & FastAPI/LangChain Middleware for the Dexmond Commercial API Platform."
+version = "3.4.0"
+description = "Official zero-dependency Python SDK, CLI, FastAPI/LangChain Middleware & Model-Agnostic LLM Tool Adapters (Claude, Gemini, OpenAI) for the Dexmond Operational Infrastructure."
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }

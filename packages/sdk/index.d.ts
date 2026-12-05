@@ -108,3 +108,16 @@ export {
   createVercelAiMiddleware,
   type DexmondGuardOptions,
 } from './middleware.js';
+
+export {
+  toAnthropicTools,
+  toGeminiFunctionDeclarations,
+  toOpenAITools,
+  parseDexmondToolName,
+  executeLlmToolCall,
+  handleAnthropicToolUse,
+  handleGeminiFunctionCall,
+  handleOpenAIToolCall,
+  type AdapterFilterOptions,
+  type ExecuteToolOptions,
+} from './adapters.js';

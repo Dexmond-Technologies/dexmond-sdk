@@ -177,8 +177,23 @@ const TOOLS = [
     name: 'dexmond_security_review',
     service: 'ai',
     operation: 'security_review',
-    description: 'Zero-trust static + AI code & config security audit detecting SQLi, XSS, hardcoded secrets, RCE primitives, and weak crypto (100 credits).',
+    description: 'Zero-trust 17-CWE static + AI code & config security audit detecting SSRF, Path Traversal, SQLi, XSS, Pickle/YAML deser, shell=True, JWT bypass, LLM01, and hardcoded secrets (100 credits).',
     inputSchema: { type: 'object', required: ['code'], properties: { code: { type: 'string' }, language: { type: 'string' }, deep_ai_analysis: { type: 'boolean' } } },
+  },
+  {
+    name: 'dexmond_discover_modules',
+    service: 'modules',
+    operation: 'discover',
+    publicDiscovery: true,
+    description: 'Discover all verified Dexmond operational environments (Sentinel, Android ProLab, Shield, MIE, SQL-Alpha, CypherNight, Law, etc.), versions, pricing, and read_only vs. mutating safety classifications (free, no key required).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        module: { type: 'string', description: 'Optional module_id filter (e.g. sentinel, prolab, shield)' },
+        category: { type: 'string', description: 'Optional category filter (e.g. cybersecurity, device_operations)' },
+        access_class: { type: 'string', description: 'Optional access class filter (read_only, state_mutating, authorized_target_required, async_isolated_sandbox)' },
+      },
+    },
   },
 ];
 
@@ -186,7 +201,18 @@ function send(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
 
+const MODULES_URL = API_URL.replace(/\/commerce\.php$/, '/modules.php');
+
 async function invokeDexmond(tool, args) {
+  if (tool.publicDiscovery) {
+    const qs = new URLSearchParams();
+    if (args?.module) qs.set('module', String(args.module));
+    if (args?.category) qs.set('category', String(args.category));
+    if (args?.access_class) qs.set('access_class', String(args.access_class));
+    const res = await fetch(`${MODULES_URL}${qs.toString() ? `?${qs}` : ''}`, { headers: { Accept: 'application/json' } });
+    const text = await res.text();
+    return { isError: !res.ok, content: [{ type: 'text', text }] };
+  }
   if (!API_KEY) {
     return {
       isError: true,
@@ -216,7 +242,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.1.0';
+const SERVER_VERSION = '2.2.0';
 
 const PROMPTS = [
   {
@@ -251,7 +277,13 @@ const RESOURCES = [
   {
     uri: 'dexmond://security/benchmark',
     name: 'Dexmond Adversarial Benchmark Metrics',
-    description: 'Verified CI benchmark metrics (132 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules).',
+    description: 'Verified CI benchmark metrics (138 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules + module safety invariants).',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'dexmond://modules/registry',
+    name: 'Dexmond Operational Modules Discovery Registry',
+    description: 'Live machine-readable registry of Dexmond operational modules, access classes, scopes & pricing (/api/v1/modules.php).',
     mimeType: 'application/json',
   },
 ];
@@ -337,7 +369,7 @@ rl.on('line', async (line) => {
             uri,
             mimeType: 'application/json',
             text: JSON.stringify({
-              total_assertions: 132,
+              total_assertions: 138,
               prompt_guard_v2: { attacks_caught: '25/25', benign_fpr: '0.0%' },
               shield_dlp_v2: { detectors: 62, recall: '25/25', benign_fpr: '0.0%' },
               mie_malware_hashes: 29737,
@@ -347,6 +379,15 @@ rl.on('line', async (line) => {
           }],
         },
       });
+    }
+    if (uri === 'dexmond://modules/registry') {
+      try {
+        const res = await fetch(MODULES_URL, { headers: { Accept: 'application/json' } });
+        const text = await res.text();
+        return send({ jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text }] } });
+      } catch (err) {
+        return send({ jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify({ error: String(err.message || err), fallback_url: MODULES_URL }) }] } });
+      }
     }
     return send({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown resource URI: ${uri}` } });
   }

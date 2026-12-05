@@ -48,11 +48,12 @@ proc.on('close', () => {
   clearTimeout(timer);
   const init = responses.get(1)?.result;
   assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
-  assert.equal(init?.serverInfo?.version, '2.1.0');
+  assert.equal(init?.serverInfo?.version, '2.2.0');
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 22, `Expected 22 tools, got ${tools.length}`);
+  assert.equal(tools.length, 23, `Expected 23 tools, got ${tools.length}`);
+  assert.ok(tools.some((t) => t.name === 'dexmond_discover_modules'));
 
   const prompts = responses.get(3)?.result?.prompts || [];
   assert.equal(prompts.length, 4, `Expected 4 prompts, got ${prompts.length}`);
@@ -61,11 +62,11 @@ proc.on('close', () => {
   assert.ok(pGet?.messages?.[0]?.content?.text?.includes('dexmond_sql_audit'));
 
   const resources = responses.get(5)?.result?.resources || [];
-  assert.equal(resources.length, 2, `Expected 2 resources, got ${resources.length}`);
+  assert.equal(resources.length, 3, `Expected 3 resources, got ${resources.length}`);
 
   const rRead = responses.get(6)?.result;
   const bench = JSON.parse(rRead?.contents?.[0]?.text || '{}');
-  assert.equal(bench.total_assertions, 132);
+  assert.equal(bench.total_assertions, 138);
 
   console.log(`MCP STDIO HANDSHAKE PASS: ${init.serverInfo.name} v${init.serverInfo.version} (${tools.length} tools, ${prompts.length} prompts, ${resources.length} resources verified)`);
 });
