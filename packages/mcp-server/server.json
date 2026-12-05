@@ -3,7 +3,7 @@
   "name": "com.dexmond/dexmond-mcp",
   "title": "Dexmond Commercial API MCP Server (22 Security, Malware, SQL/RLS & Compliance Tools)",
   "description": "Zero-dependency official MCP server exposing 22 EU-hosted zero-payload-persistence tools: Dexmond Shield DLP v2 (62 detectors + Shannon entropy) & Prompt Guard v2, MIE V1.0 (29,700+ live malware IOCs + static scan), Android ProLab APK Audit, SQL-Alpha RLS Audit, Agent Law EU GDPR/AI Act, CypherNight Crypto/Forensics, Sentinel 2.0 Firewall Compiler, Project Elysium Orbital Decay, Orbital/Global Risk Intel & Zero-Leak AI.",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "homepage": "https://dexmond.com/integrations.html",
   "repository": {
     "url": "https://github.com/Dexmond-Technologies/dexmond-sdk",
@@ -14,7 +14,7 @@
     {
       "registryType": "npm",
       "identifier": "@dexmond/mcp-server",
-      "version": "2.2.0",
+      "version": "2.3.0",
       "transport": {
         "type": "stdio"
       },

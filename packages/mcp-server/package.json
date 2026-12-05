@@ -1,7 +1,7 @@
 {
   "name": "@dexmond/mcp-server",
-  "version": "2.2.0",
-  "description": "Official zero-dependency Dexmond Technologies MCP Server — exposes 23 EU-hosted operational security & discovery tools, 4 built-in slash prompts & 3 resources to Claude Code, Cursor, Gemini, Windsurf & MCP agents.",
+  "version": "2.3.0",
+  "description": "Official zero-dependency Dexmond Technologies MCP Server — exposes 25 EU-hosted operational security, discovery & loopback edge bridge tools (Sentinel & Android ProLab), 4 slash prompts & 3 resources.",
   "type": "module",
   "bin": {
     "dexmond-mcp": "./index.mjs"

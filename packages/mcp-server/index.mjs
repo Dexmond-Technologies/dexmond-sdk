@@ -1,11 +1,16 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.0 (Zero-Dependency stdio JSON-RPC 2.0)
- * Exposes the Full Dexmond Commercial API Suite (22 tools) to Claude, Cursor, Antigravity & AI Agents.
+ * Official Dexmond Technologies MCP Server v2.3 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Exposes the Full Dexmond Commercial API Suite + Local Loopback Edge Bridges (24 tools)
+ * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
- *   DEXMOND_API_KEY  (required: dx_live_... key from https://dexmond.com/dashboard.html#developer)
- *   DEXMOND_API_URL  (optional: defaults to https://dexmond.com/api/v1/commerce.php)
+ *   DEXMOND_API_KEY       (required for metered cloud tools: dx_live_... from https://dexmond.com/dashboard.html#developer)
+ *   DEXMOND_API_URL       (optional: defaults to https://dexmond.com/api/v1/commerce.php)
+ *   PROLAB_BRIDGE_URL     (optional loopback-only: defaults to http://127.0.0.1:18765)
+ *   PROLAB_BRIDGE_TOKEN   (required for authenticated Android ProLab Local Agent Bridge calls)
+ *   SENTINEL_BRIDGE_URL   (optional loopback-only: defaults to http://127.0.0.1:18766)
+ *   SENTINEL_BRIDGE_TOKEN (required for authenticated Sentinel 2.0 Edge Agent Bridge calls)
  */
 
 import readline from 'node:readline';
@@ -143,13 +148,6 @@ const TOOLS = [
     description: 'ANALYSIS ONLY: Read-only quantitative market series analytics (volatility, Sharpe, drawdown, RSI, regime). Zero execution; not financial advice (40 credits).',
     inputSchema: { type: 'object', required: ['prices'], properties: { symbol: { type: 'string' }, prices: { type: 'array', items: { type: 'number' } }, periods_per_year: { type: 'integer' }, risk_free_rate: { type: 'number' } } },
   },
-  {
-    name: 'dexmond_polyclaw_analyze',
-    service: 'polyclaw',
-    operation: 'analyze',
-    description: 'ANALYSIS ONLY: Read-only prediction-market probability & calibration analytics (overround/vig, fair odds, EV, Kelly math, Brier score). Zero execution (40 credits).',
-    inputSchema: { type: 'object', required: ['outcomes'], properties: { outcomes: { type: 'array', items: { type: 'object' } }, historical_forecasts: { type: 'array', items: { type: 'object' } } } },
-  },
 
   // --- ORBITAL INTEL, GLOBAL RISK & ZERO-LEAK AI ---
   {
@@ -195,7 +193,217 @@ const TOOLS = [
       },
     },
   },
+
+  // --- LOCAL LOOPBACK EDGE AGENT BRIDGES (SELF-HOSTED ON 127.0.0.1) ---
+  {
+    name: 'dexmond_prolab_local_bridge',
+    service: 'prolab_bridge',
+    operation: 'local_bridge',
+    localBridge: 'prolab',
+    description: 'Call your local loopback-only Android ProLab Agent Bridge v1.1 (PROLAB_BRIDGE_URL, default http://127.0.0.1:18765) for read-only ADB/fastboot diagnostics or explicitly confirmed state-mutating device actions. Never sends requests to non-loopback hosts.',
+    inputSchema: {
+      type: 'object',
+      required: ['operation'],
+      properties: {
+        operation: {
+          type: 'string',
+          enum: [
+            'health',
+            'capabilities',
+            'prolab.devices.list',
+            'prolab.device.info',
+            'prolab.device.battery',
+            'prolab.device.logcat',
+            'prolab.device.packages',
+            'prolab.device.diagnostics',
+            'prolab.device.tcpip',
+            'prolab.device.reboot',
+          ],
+          description: 'ProLab bridge operation (read_only diagnostics, health/capabilities, or confirmation-gated tcpip/reboot).',
+        },
+        input: {
+          type: 'object',
+          description: 'Operation input payload (e.g. { serial, lines, mode }).',
+        },
+        confirm_action: {
+          type: 'boolean',
+          default: false,
+          description: 'Set true ONLY after explicit human authorization to send X-Dexmond-Confirm-Action: true for state_mutating operations.',
+        },
+      },
+    },
+  },
+  {
+    name: 'dexmond_sentinel_edge_bridge',
+    service: 'sentinel_bridge',
+    operation: 'edge_bridge',
+    localBridge: 'sentinel',
+    description: 'Call your local loopback-only Sentinel 2.0 Edge Agent Bridge v1.1 (SENTINEL_BRIDGE_URL, default http://127.0.0.1:18766) for read-only threat/rule/flow inspection or explicitly confirmed dynamic rule, throttle, or IPS rule enforcement. Never sends requests to non-loopback hosts.',
+    inputSchema: {
+      type: 'object',
+      required: ['endpoint'],
+      properties: {
+        endpoint: {
+          type: 'string',
+          enum: [
+            'health',
+            'capabilities',
+            'core/status',
+            'core/rules',
+            'core/threats',
+            'evaluate_flow',
+            'enforce/dynamic_rule',
+            'enforce/throttle',
+            'enforce/ips_rule',
+          ],
+          description: 'Sentinel Edge Bridge v1.1 endpoint (GET for health/capabilities/core/*, POST for evaluate_flow and enforce/*).',
+        },
+        input: {
+          type: 'object',
+          description: 'JSON payload for POST endpoints (FlowFeatures or enforcement parameters).',
+        },
+        confirm_action: {
+          type: 'boolean',
+          default: false,
+          description: 'Set true ONLY after explicit human authorization to send X-Dexmond-Confirm-Action: true for state_mutating enforce/* endpoints.',
+        },
+      },
+    },
+  },
 ];
+
+const PROLAB_BRIDGE_ALLOWED_OPS = new Set([
+  'health',
+  'capabilities',
+  'prolab.devices.list',
+  'prolab.device.info',
+  'prolab.device.battery',
+  'prolab.device.logcat',
+  'prolab.device.packages',
+  'prolab.device.diagnostics',
+  'prolab.device.tcpip',
+  'prolab.device.reboot',
+]);
+
+const SENTINEL_BRIDGE_GET_ENDPOINTS = new Set([
+  'health',
+  'capabilities',
+  'core/status',
+  'core/rules',
+  'core/threats',
+]);
+
+const SENTINEL_BRIDGE_POST_ENDPOINTS = new Set([
+  'evaluate_flow',
+  'enforce/dynamic_rule',
+  'enforce/throttle',
+  'enforce/ips_rule',
+]);
+
+function validateLoopbackBridgeUrl(rawUrl, envName) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || '').trim());
+  } catch (_) {
+    throw new Error(`Invalid ${envName}: must be a valid loopback HTTP(S) URL.`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Rejected ${envName}: only http:// or https:// loopback URLs are permitted.`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error(`Rejected ${envName}: embedded URL credentials are forbidden.`);
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  if (!isLoopback) {
+    throw new Error(
+      `SSRF_BLOCKED: ${envName} must target loopback only (127.0.0.1, localhost, or [::1]); got "${parsed.hostname}".`
+    );
+  }
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
+async function invokeLocalBridge(bridgeType, args) {
+  const isProlab = bridgeType === 'prolab';
+  const urlEnvName = isProlab ? 'PROLAB_BRIDGE_URL' : 'SENTINEL_BRIDGE_URL';
+  const tokenEnvName = isProlab ? 'PROLAB_BRIDGE_TOKEN' : 'SENTINEL_BRIDGE_TOKEN';
+  const defaultUrl = isProlab ? 'http://127.0.0.1:18765' : 'http://127.0.0.1:18766';
+
+  let baseUrl;
+  try {
+    baseUrl = validateLoopbackBridgeUrl(process.env[urlEnvName] || defaultUrl, urlEnvName);
+  } catch (err) {
+    return { isError: true, content: [{ type: 'text', text: String(err.message || err) }] };
+  }
+
+  const token = (process.env[tokenEnvName] || '').trim();
+  const confirmAction = args?.confirm_action === true;
+  let method = 'GET';
+  let path = '';
+  let body = undefined;
+  let needsAuth = true;
+
+  if (isProlab) {
+    const operation = String(args?.operation || '').trim();
+    if (!PROLAB_BRIDGE_ALLOWED_OPS.has(operation)) {
+      return { isError: true, content: [{ type: 'text', text: `Unsupported ProLab bridge operation: "${operation}".` }] };
+    }
+    if (operation === 'health') {
+      method = 'GET';
+      path = '/v1/health';
+      needsAuth = false;
+    } else if (operation === 'capabilities') {
+      method = 'GET';
+      path = '/v1/capabilities';
+    } else {
+      method = 'POST';
+      path = '/v1/execute';
+      body = JSON.stringify({ operation, input: args?.input && typeof args.input === 'object' ? args.input : {} });
+    }
+  } else {
+    const endpoint = String(args?.endpoint || '').trim();
+    if (SENTINEL_BRIDGE_GET_ENDPOINTS.has(endpoint)) {
+      method = 'GET';
+      path = `/v1/${endpoint}`;
+      needsAuth = endpoint !== 'health';
+    } else if (SENTINEL_BRIDGE_POST_ENDPOINTS.has(endpoint)) {
+      method = 'POST';
+      path = `/v1/${endpoint}`;
+      body = JSON.stringify(args?.input && typeof args.input === 'object' ? args.input : {});
+    } else {
+      return { isError: true, content: [{ type: 'text', text: `Unsupported Sentinel bridge endpoint: "${endpoint}".` }] };
+    }
+  }
+
+  if (needsAuth && !token) {
+    return {
+      isError: true,
+      content: [{
+        type: 'text',
+        text: `${tokenEnvName} is not set. Start your local ${isProlab ? 'Android ProLab' : 'Sentinel 2.0'} bridge and configure ${tokenEnvName} in your MCP server environment.`,
+      }],
+    };
+  }
+
+  const headers = { Accept: 'application/json' };
+  if (needsAuth) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (confirmAction) headers['X-Dexmond-Confirm-Action'] = 'true';
+
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers,
+    body,
+    signal: AbortSignal.timeout(15000),
+  });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {}
+  return {
+    isError: !res.ok || (parsed && parsed.ok === false),
+    content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
+  };
+}
 
 function send(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
@@ -204,6 +412,9 @@ function send(obj) {
 const MODULES_URL = API_URL.replace(/\/commerce\.php$/, '/modules.php');
 
 async function invokeDexmond(tool, args) {
+  if (tool.localBridge) {
+    return invokeLocalBridge(tool.localBridge, args || {});
+  }
   if (tool.publicDiscovery) {
     const qs = new URLSearchParams();
     if (args?.module) qs.set('module', String(args.module));
@@ -242,7 +453,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.2.0';
+const SERVER_VERSION = '2.3.0';
 
 const PROMPTS = [
   {
@@ -270,14 +481,14 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (22 Tools)',
-    description: 'Live JSON catalog of all 22 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, and DevSecOps tools.',
+    name: 'Dexmond MCP Tool Catalog (24 Tools)',
+    description: 'Live JSON catalog of all 24 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, DevSecOps, and local loopback bridge tools.',
     mimeType: 'application/json',
   },
   {
     uri: 'dexmond://security/benchmark',
     name: 'Dexmond Adversarial Benchmark Metrics',
-    description: 'Verified CI benchmark metrics (138 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules + module safety invariants).',
+    description: 'Verified CI benchmark metrics (139 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules + module safety invariants).',
     mimeType: 'application/json',
   },
   {
@@ -369,7 +580,7 @@ rl.on('line', async (line) => {
             uri,
             mimeType: 'application/json',
             text: JSON.stringify({
-              total_assertions: 138,
+              total_assertions: 139,
               prompt_guard_v2: { attacks_caught: '25/25', benign_fpr: '0.0%' },
               shield_dlp_v2: { detectors: 62, recall: '25/25', benign_fpr: '0.0%' },
               mie_malware_hashes: 29737,
