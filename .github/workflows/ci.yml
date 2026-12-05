@@ -20,9 +20,11 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Verify @dexmond/sdk, Middleware & Multi-LLM Adapters (Claude/Gemini/OpenAI)
+      - name: Verify @dexmond/sdk, Unified API v1.4 Client, Middleware & Multi-LLM Adapters (Claude/Gemini/OpenAI/MCP)
         run: |
           node --check packages/sdk/index.mjs
+          node --check packages/sdk/errors.mjs
+          node --check packages/sdk/unified.mjs
           node --check packages/sdk/middleware.mjs
           node --check packages/sdk/adapters.mjs
           node --check packages/sdk/bin/dexmond.mjs
@@ -30,7 +32,7 @@ jobs:
           node scripts/test_middleware.mjs
           node scripts/test_adapters.mjs
 
-      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (23 tools, 4 prompts, 3 resources)
+      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (27 tools, 4 prompts, 3 resources)
         run: |
           node --check packages/mcp-server/index.mjs
           (cd packages/mcp-server && npm pack --dry-run)

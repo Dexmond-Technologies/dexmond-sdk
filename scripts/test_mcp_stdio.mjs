@@ -48,12 +48,23 @@ proc.on('close', () => {
   clearTimeout(timer);
   const init = responses.get(1)?.result;
   assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
-  assert.equal(init?.serverInfo?.version, '2.2.0');
+  assert.equal(init?.serverInfo?.version, '2.3.0');
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 23, `Expected 23 tools, got ${tools.length}`);
+  assert.equal(tools.length, 27, `Expected 27 tools, got ${tools.length}`);
   assert.ok(tools.some((t) => t.name === 'dexmond_discover_modules'));
+  for (const name of [
+    'dexmond_pilot_release_verify',
+    'dexmond_drone_mission_validate',
+    'dexmond_drone_route_plan',
+    'dexmond_unified_tools_discover',
+  ]) {
+    const found = tools.find((t) => t.name === name);
+    assert.ok(found, `Missing expected v2.3.0 MCP tool: ${name}`);
+    assert.equal(found.annotations?.readOnlyHint, true, `${name} must declare readOnlyHint: true`);
+    assert.equal(found.annotations?.destructiveHint, false, `${name} must declare destructiveHint: false`);
+  }
 
   const prompts = responses.get(3)?.result?.prompts || [];
   assert.equal(prompts.length, 4, `Expected 4 prompts, got ${prompts.length}`);

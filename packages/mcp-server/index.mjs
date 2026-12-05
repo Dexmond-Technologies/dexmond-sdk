@@ -1,17 +1,19 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.0 (Zero-Dependency stdio JSON-RPC 2.0)
- * Exposes the Full Dexmond Commercial API Suite (22 tools) to Claude, Cursor, Antigravity & AI Agents.
+ * Official Dexmond Technologies MCP Server v2.3.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (27 tools, 4 prompts, 3 resources) to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
- *   DEXMOND_API_KEY  (required: dx_live_... key from https://dexmond.com/dashboard.html#developer)
- *   DEXMOND_API_URL  (optional: defaults to https://dexmond.com/api/v1/commerce.php)
+ *   DEXMOND_API_KEY          (required for metered tools: dx_live_... key from https://dexmond.com/dashboard.html#developer)
+ *   DEXMOND_API_URL          (optional: defaults to https://dexmond.com/api/v1/commerce.php)
+ *   DEXMOND_UNIFIED_API_URL  (optional: defaults to https://api.dexmond.com)
  */
 
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 
 const API_URL = process.env.DEXMOND_API_URL || 'https://dexmond.com/api/v1/commerce.php';
+const UNIFIED_API_URL = (process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || 'https://api.dexmond.com').replace(/\/+$/, '');
 const API_KEY = process.env.DEXMOND_API_KEY || '';
 
 const TOOLS = [
@@ -195,6 +197,82 @@ const TOOLS = [
       },
     },
   },
+
+  // --- UNIFIED API v1.4 (AUTODRONE SAFETY & MODEL-AGNOSTIC TOOL DISCOVERY) ---
+  {
+    name: 'dexmond_pilot_release_verify',
+    service: 'autodrone',
+    operation: 'pilot_release_verify',
+    unifiedServiceId: 'B-12',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Verify AUTODRONE pilot release manifests against the Gate 7 simulation-only refusal invariant (refuses real_aircraft unless certified_flight), SHA-256 artifact digests, and tamper-evident hash-chained telemetry logs (Unified API B-12, 2 credits, read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['manifest'],
+      properties: {
+        manifest: { type: 'object', description: 'Pilot release manifest ({ pilot_name, version, stage, artifact_sha256 })' },
+        target_environment: { type: 'string', enum: ['simulation', 'bench', 'real_aircraft'], description: 'Target environment (default: simulation)' },
+        artifact_b64: { type: 'string', description: 'Optional base64-encoded artifact bytes to verify against manifest.artifact_sha256' },
+        telemetry_chain: { type: 'array', items: { type: 'object' }, description: 'Optional hash-chained telemetry log records' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_drone_mission_validate',
+    service: 'autodrone',
+    operation: 'drone_mission_validate',
+    unifiedServiceId: 'I-05',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Audit 3D drone waypoint missions against 2D geofence polygons, spherical obstacle clearances, altitude/speed envelopes, battery RTH energy reserves, and required failsafes (Unified API I-05, 15 credits, simulation-only read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['waypoints'],
+      properties: {
+        waypoints: { type: 'array', items: { type: 'object' }, description: 'Array of 3D mission waypoints ({ x, y, z })' },
+        geofence: { type: 'array', items: { type: 'object' }, description: 'Optional 2D geofence polygon vertices ({ x, y })' },
+        obstacles: { type: 'array', items: { type: 'object' }, description: 'Optional spherical obstacles ({ x, y, z, radius_m })' },
+        envelope: { type: 'object', description: 'Optional flight envelope limits (min_altitude_m, max_altitude_m, max_speed_mps)' },
+        battery: { type: 'object', description: 'Optional battery & Return-To-Home (RTH) energy parameters' },
+        failsafes: { type: 'object', description: 'Optional failsafe configuration (rth, geofence_breach, link_loss, low_battery)' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_drone_route_plan',
+    service: 'autodrone',
+    operation: 'drone_route_plan',
+    unifiedServiceId: 'I-06',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Plan bounded 3D A* obstacle-avoidance drone waypoints with collinear path simplification (Unified API I-06, 20 credits, simulation-only read-only). Output waypoints pipe directly into dexmond_drone_mission_validate.',
+    inputSchema: {
+      type: 'object',
+      required: ['start', 'goal'],
+      properties: {
+        start: { type: 'object', description: 'Start 3D coordinate ({ x, y, z })' },
+        goal: { type: 'object', description: 'Goal 3D coordinate ({ x, y, z })' },
+        obstacles: { type: 'array', items: { type: 'object' }, description: 'Optional spherical obstacles ({ x, y, z, radius_m })' },
+        bounds: { type: 'object', description: 'Optional 3D bounding box ({ min_x, max_x, min_y, max_y, min_z, max_z })' },
+        resolution_m: { type: 'number', description: 'Grid resolution in meters (0.5 to 50, default 2.0)' },
+        clearance_m: { type: 'number', description: 'Obstacle safety clearance margin in meters (default 1.5)' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_unified_tools_discover',
+    service: 'unified',
+    operation: 'tools_discover',
+    unifiedToolsDiscovery: true,
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Discover model-agnostic Dexmond Unified API v1.4 tool schemas across all 22 commercial services in OpenAI, Claude, Gemini, or MCP format (GET /v1/tools, free, no API key required).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', enum: ['openai', 'claude', 'gemini', 'mcp'], default: 'mcp', description: 'Target tool schema format: openai, claude, gemini, or mcp' },
+        module: { type: 'string', description: 'Optional module_id filter (e.g. sentinel, android-prolab, autodrone-rta)' },
+        tier: { type: 'string', enum: ['basic', 'intermediate', 'enterprise'], description: 'Optional service tier filter' },
+      },
+    },
+  },
 ];
 
 function send(obj) {
@@ -213,6 +291,20 @@ async function invokeDexmond(tool, args) {
     const text = await res.text();
     return { isError: !res.ok, content: [{ type: 'text', text }] };
   }
+  if (tool.unifiedToolsDiscovery) {
+    const qs = new URLSearchParams();
+    qs.set('format', String(args?.format || 'mcp'));
+    if (args?.module) qs.set('module', String(args.module));
+    if (args?.tier) qs.set('tier', String(args.tier));
+    const res = await fetch(`${UNIFIED_API_URL}/v1/tools?${qs.toString()}`, { headers: { Accept: 'application/json' } });
+    const text = await res.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (_) {}
+    return {
+      isError: !res.ok || (parsed && parsed.ok === false),
+      content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
+    };
+  }
   if (!API_KEY) {
     return {
       isError: true,
@@ -220,6 +312,28 @@ async function invokeDexmond(tool, args) {
     };
   }
   const idem = 'mcp-' + crypto.randomBytes(10).toString('hex');
+  if (tool.unifiedServiceId) {
+    const res = await fetch(`${UNIFIED_API_URL}/v1/execute`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Dexmond-Key': API_KEY,
+        'X-API-Key': API_KEY,
+        'Idempotency-Key': idem,
+      },
+      body: JSON.stringify({
+        service_id: tool.unifiedServiceId,
+        params: args || {},
+      }),
+    });
+    const text = await res.text();
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (_) {}
+    return {
+      isError: !res.ok || (parsed && parsed.ok === false),
+      content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
+    };
+  }
   const res = await fetch(API_URL, {
     method: 'POST',
     headers: {
@@ -242,7 +356,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.2.0';
+const SERVER_VERSION = '2.3.0';
 
 const PROMPTS = [
   {
@@ -270,8 +384,8 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (22 Tools)',
-    description: 'Live JSON catalog of all 22 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, and DevSecOps tools.',
+    name: 'Dexmond MCP Tool Catalog (27 Tools)',
+    description: 'Live JSON catalog of all 27 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, AUTODRONE safety, and Unified API v1.4 discovery tools.',
     mimeType: 'application/json',
   },
   {
@@ -397,7 +511,12 @@ rl.on('line', async (line) => {
       jsonrpc: '2.0',
       id,
       result: {
-        tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+        tools: TOOLS.map(({ name, description, inputSchema, annotations }) => ({
+          name,
+          description,
+          inputSchema,
+          ...(annotations ? { annotations } : {}),
+        })),
       },
     });
   }

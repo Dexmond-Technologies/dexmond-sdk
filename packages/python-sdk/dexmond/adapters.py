@@ -82,18 +82,32 @@ def _flatten_ops(
             if read_only_only and access != "read_only":
                 continue
             full = str(op.get("operation") or "")
-            if "." not in full:
-                continue
-            svc, name = full.split(".", 1)
-            schema = _OPERATION_SCHEMAS.get(
-                full,
-                {"type": "object", "properties": {"input": {"type": "object", "description": f"Input for {full}"}}},
-            )
-            out.append({
-                "tool_name": f"dexmond__{svc}__{name}",
-                "description": f"[{access} | {op.get('credit_cost', '?')} cr] {op.get('summary') or full}",
-                "schema": schema,
-            })
+            if "." in full:
+                svc, name = full.split(".", 1)
+                schema = _OPERATION_SCHEMAS.get(
+                    full,
+                    {"type": "object", "properties": {"input": {"type": "object", "description": f"Input for {full}"}}},
+                )
+                out.append({
+                    "tool_name": f"dexmond__{svc}__{name}",
+                    "description": f"[{access} | {op.get('credit_cost', '?')} cr] {op.get('summary') or full}",
+                    "schema": schema,
+                })
+            elif op.get("service_id") and op.get("slug"):
+                # Unified API v1.4 `/v1/modules` operation entry
+                slug = str(op["slug"])
+                tool_name = str(op.get("tool_name") or f"dexmond_{slug.replace('-', '_')}")
+                aliases = op.get("aliases") if isinstance(op.get("aliases"), list) else []
+                alias_match = next((a for a in aliases if a in _OPERATION_SCHEMAS), None)
+                schema = _OPERATION_SCHEMAS.get(
+                    alias_match or "",
+                    {"type": "object", "properties": {}, "additionalProperties": True},
+                )
+                out.append({
+                    "tool_name": tool_name,
+                    "description": f"[{op['service_id']} | {access} | {op.get('credits', '?')} cr] {op.get('name') or slug}",
+                    "schema": schema,
+                })
     return out
 
 
