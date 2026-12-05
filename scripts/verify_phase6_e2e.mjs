@@ -196,10 +196,10 @@ try {
     ]
   );
 
-  // Verify MCP v2.4.0 (28 tools)
-  assert.equal(responses.get(1)?.result?.serverInfo?.version, '2.4.0');
+  // Verify MCP v2.5.0 (33 tools)
+  assert.equal(responses.get(1)?.result?.serverInfo?.version, '2.5.0');
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 28, `Expected 28 tools, got ${tools.length}`);
+  assert.equal(tools.length, 33, `Expected 33 tools, got ${tools.length}`);
 
   // Verify Unified API v1.4 (21 services exported in OpenAI + Claude formats)
   const uOpenAi = JSON.parse(responses.get(3)?.result?.content?.[0]?.text || '{}');
@@ -244,7 +244,7 @@ try {
 
   console.log(JSON.stringify({
     status: 'PHASE_6_LIVE_E2E_PASS',
-    mcp_server: 'dexmond-mcp@2.4.0 (28 tools)',
+    mcp_server: 'dexmond-mcp@2.5.0 (33 tools)',
     unified_api_v14: { services: 21, openai_tools_exported: uOpenAi.tools.length, claude_tools_exported: uClaude.tools.length },
     prolab_bridge_v11: { read_only_devices_ok: true, unconfirmed_mutation_403: true, audit_mode: '0600', audit_entries: prolabEntries },
     sentinel_bridge_v11: { capabilities: sCaps.capabilities.length, evaluate_flow_ok: true, unconfirmed_403: true, self_lockout_400: true, confirmed_rpc_applied: true, core_rpc_calls: rpcCalls.length, audit_mode: '0600', audit_entries: sentinelEntries },

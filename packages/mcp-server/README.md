@@ -1,8 +1,8 @@
-# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.4.0 — 28 Native Tools)
+# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.5.0 — 33 Native Tools)
 
 **The models provide the intelligence. Dexmond provides the operational environments.**
 
-Connect **Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf**, **Gemini CLI**, or **Antigravity** directly to **28 zero-dependency MCP tools** spanning EU-hosted Dexmond security/compliance/DevSecOps APIs, Unified API v1.4 (21 verified services incl. AUTODRONE), and SSRF-hardened loopback bridges for local **Sentinel 2.0** firewall & **Android ProLab** device diagnostics.
+Connect **Claude Desktop**, **Claude Code**, **Cursor**, **Windsurf**, **Gemini CLI**, or **Antigravity** directly to **33 zero-dependency MCP tools** spanning EU-hosted Dexmond security/compliance/DevSecOps APIs, Unified API v1.4 (AUTODRONE safety, Sentinel DPI, Repo SBOM/LOD, StealthDrive vault, Attack-Path Remediation Solver), and SSRF-hardened loopback bridges for local **Sentinel 2.0** firewall & **Android ProLab** device diagnostics.
 
 ## Quick Setup (30 Seconds)
 

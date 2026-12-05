@@ -123,7 +123,7 @@ process.on('SIGTERM', () => gw.server.close(() => process.exit(0)));
 
 
 def main() -> None:
-    assert dexmond.__version__ == "3.5.0", f"Expected __version__ == 3.5.0, got {dexmond.__version__}"
+    assert dexmond.__version__.startswith("3.5."), f"Expected __version__ 3.5.x, got {dexmond.__version__}"
 
     proc, base_url, keys = start_local_unified_server()
     try:

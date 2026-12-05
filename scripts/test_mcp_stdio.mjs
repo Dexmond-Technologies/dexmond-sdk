@@ -104,11 +104,11 @@ try {
 
   const init = responses.get(1)?.result;
   assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
-  assert.equal(init?.serverInfo?.version, '2.4.0');
+  assert.equal(init?.serverInfo?.version, '2.5.0');
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 28, `Expected 28 tools, got ${tools.length}`);
+  assert.equal(tools.length, 33, `Expected 33 tools, got ${tools.length}`);
   assert.ok(tools.some((t) => t.name === 'dexmond_discover_modules'));
   assert.ok(tools.some((t) => t.name === 'dexmond_prolab_local_bridge'));
   assert.ok(tools.some((t) => t.name === 'dexmond_sentinel_edge_bridge'));
@@ -118,9 +118,14 @@ try {
     'dexmond_drone_mission_validate',
     'dexmond_drone_route_plan',
     'dexmond_unified_tools_discover',
+    'dexmond_sentinel_dpi_inspect',
+    'dexmond_repo_audit_sbom',
+    'dexmond_code_lod_compile',
+    'dexmond_stealthdrive_vault',
+    'dexmond_attack_path_remediate',
   ]) {
     const found = tools.find((t) => t.name === name);
-    assert.ok(found, `Missing expected v2.3.0 MCP tool: ${name}`);
+    assert.ok(found, `Missing expected v2.5.0 MCP tool: ${name}`);
     assert.equal(found.annotations?.readOnlyHint, true, `${name} must declare readOnlyHint: true`);
     assert.equal(found.annotations?.destructiveHint, false, `${name} must declare destructiveHint: false`);
   }
@@ -132,7 +137,7 @@ try {
   const resources = responses.get(5)?.result?.resources || [];
   assert.equal(resources.length, 3, `Expected 3 resources, got ${resources.length}`);
   const bench = JSON.parse(responses.get(6)?.result?.contents?.[0]?.text || '{}');
-  assert.equal(bench.total_assertions, 139);
+  assert.equal(bench.total_assertions, 143);
 
   // Verify live loopback bridge calls + confirmation header invariants
   const r7 = JSON.parse(responses.get(7)?.result?.content?.[0]?.text || '{}');

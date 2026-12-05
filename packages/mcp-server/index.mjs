@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.4.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Official Dexmond Technologies MCP Server v2.5.0 (Zero-Dependency stdio JSON-RPC 2.0)
  * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite + Local Loopback Edge Bridges
- * (28 tools, 4 prompts, 3 resources) to Claude, Cursor, Antigravity & AI Agents.
+ * (33 tools, 4 prompts, 3 resources) to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
  *   DEXMOND_API_KEY          (required for metered cloud tools: dx_live_... from https://dexmond.com/dashboard.html#developer)
@@ -268,6 +268,95 @@ const TOOLS = [
         format: { type: 'string', enum: ['openai', 'claude', 'gemini', 'mcp'], default: 'mcp', description: 'Target tool schema format: openai, claude, gemini, or mcp' },
         module: { type: 'string', description: 'Optional module_id filter (e.g. sentinel, android-prolab, autodrone-rta)' },
         tier: { type: 'string', enum: ['basic', 'intermediate', 'enterprise'], description: 'Optional service tier filter' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_sentinel_dpi_inspect',
+    service: 'sentinel',
+    operation: 'dpi_inspect',
+    unifiedServiceId: 'B-05',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Deep Packet Inspection & payload threat analyzer: TLS SNI/weak-cipher check, HTTP SQLi/XSS IPS signatures, SSH-1 detection, and tracker blocklist scoring (Unified API B-05, read-only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        protocol: { type: 'string', enum: ['tls', 'http', 'ssh', 'dns'], description: 'Protocol layer to inspect' },
+        payload: { type: 'string', description: 'Hex/text payload or request snippet' },
+        sni: { type: 'string', description: 'Optional TLS SNI hostname' },
+        cipher_suite: { type: 'string', description: 'Optional TLS cipher suite identifier' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_repo_audit_sbom',
+    service: 'devsecops',
+    operation: 'repo_audit',
+    unifiedServiceId: 'I-02',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Zero-secret-echo repository security audit, SBOM generation, and dependency CVE detection across submitted manifest/source files (Unified API I-02, read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['files'],
+      properties: {
+        files: { type: 'array', items: { type: 'object' }, description: 'Array of { path, content } objects to audit without echoing raw secret values' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_code_lod_compile',
+    service: 'devsecops',
+    operation: 'lod_compile',
+    unifiedServiceId: 'I-04',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Compile a cross-file dependency graph and Level-of-Detail (LOD-0 focal file + summarized neighbors) context bundle within a strict LLM token budget (Unified API I-04, read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['files', 'focal_file'],
+      properties: {
+        files: { type: 'array', items: { type: 'object' }, description: 'Repository files ({ path, content })' },
+        focal_file: { type: 'string', description: 'Primary file path rendered at full LOD-0 detail' },
+        token_budget: { type: 'integer', description: 'Maximum output token budget' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_stealthdrive_vault',
+    service: 'stealthdrive',
+    operation: 'vault',
+    unifiedServiceId: 'B-04',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    description: 'Stateless plausible-deniability StealthDrive encrypted vault creation (primary + decoy volume) and verified passphrase unlock (Unified API B-04, zero server persistence).',
+    inputSchema: {
+      type: 'object',
+      required: ['action'],
+      properties: {
+        action: { type: 'string', enum: ['create', 'unlock'], description: 'Vault operation: create or unlock' },
+        primary_passphrase: { type: 'string', description: 'Primary volume passphrase' },
+        decoy_passphrase: { type: 'string', description: 'Optional plausible-deniability decoy passphrase' },
+        primary_payload: { type: 'string', description: 'Primary secret payload (for create)' },
+        decoy_payload: { type: 'string', description: 'Decoy payload (for create)' },
+        vault_blob: { type: 'string', description: 'Encrypted vault blob (for unlock)' },
+        passphrase: { type: 'string', description: 'Passphrase to unlock vault_blob' },
+      },
+    },
+  },
+  {
+    name: 'dexmond_attack_path_remediate',
+    service: 'security',
+    operation: 'attack_path_remediate',
+    unifiedServiceId: 'E-04',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    description: 'Exact Branch-and-Bound pre-flight attack-path minimum-cut remediation solver with hybrid Post-Quantum ML-DSA-65 proof receipt (Unified API E-04, Enterprise, read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['nodes', 'edges', 'entry_nodes', 'crown_jewels'],
+      properties: {
+        nodes: { type: 'array', items: { type: 'object' }, description: 'Asset/identity graph nodes' },
+        edges: { type: 'array', items: { type: 'object' }, description: 'Directed attack edges with remediation cost' },
+        entry_nodes: { type: 'array', items: { type: 'string' }, description: 'External attacker entry node IDs' },
+        crown_jewels: { type: 'array', items: { type: 'string' }, description: 'Target high-value node IDs to isolate' },
+        budget: { type: 'number', description: 'Optional maximum remediation cost budget' },
       },
     },
   },
@@ -567,7 +656,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.4.0';
+const SERVER_VERSION = '2.5.0';
 
 const PROMPTS = [
   {
@@ -595,14 +684,14 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (28 Tools)',
-    description: 'Live JSON catalog of all 28 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, AUTODRONE safety, Unified API v1.4 discovery, and local loopback bridge tools.',
+    name: 'Dexmond MCP Tool Catalog (33 Tools)',
+    description: 'Live JSON catalog of all 33 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, AUTODRONE safety, Sentinel DPI, SBOM/LOD, StealthDrive, Attack-Path Solver, Unified API v1.4 discovery, and local loopback bridge tools.',
     mimeType: 'application/json',
   },
   {
     uri: 'dexmond://security/benchmark',
     name: 'Dexmond Adversarial Benchmark Metrics',
-    description: 'Verified CI benchmark metrics (139 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules + module safety invariants).',
+    description: 'Verified CI benchmark metrics (143 assertions, 25/25 Prompt Guard @ 0% FPR, 25/25 DLP @ 0% FPR, 17 CWE rules + TeslaForge physics & module safety invariants).',
     mimeType: 'application/json',
   },
   {
@@ -694,7 +783,7 @@ rl.on('line', async (line) => {
             uri,
             mimeType: 'application/json',
             text: JSON.stringify({
-              total_assertions: 139,
+              total_assertions: 143,
               prompt_guard_v2: { attacks_caught: '25/25', benign_fpr: '0.0%' },
               shield_dlp_v2: { detectors: 62, recall: '25/25', benign_fpr: '0.0%' },
               mie_malware_hashes: 29737,
