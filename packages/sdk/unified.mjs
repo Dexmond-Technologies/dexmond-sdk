@@ -1,0 +1,399 @@
+/**
+ * @dexmond/sdk/unified — First-Class Client & Discovery Helpers for Dexmond Unified Commercial API v1.4
+ *
+ * Supports:
+ *   - GET  /v1/modules (and backward-compatible /api/v1/modules.php via discoverModules)
+ *   - GET  /v1/tools?format=openai|claude|gemini|mcp (fetchTools)
+ *   - GET  /v1/billing/economics (getBillingEconomics)
+ *   - POST /v1/execute, POST /v1/jobs, GET /v1/jobs/:id, POST /v1/execute/pipeline
+ *   - Typed v1.4 helpers:
+ *       B-12 pilot-release-verify      (verifyPilotRelease)
+ *       B-13 android-apk-inspect       (inspectApk)
+ *       I-05 drone-mission-validate    (validateDroneMission)
+ *       I-06 drone-route-plan          (planDroneRoute)
+ *       I-08 sentinel-policy-compile   (compileSentinelPolicy)
+ */
+import crypto from 'node:crypto';
+import { DexmondError } from './errors.mjs';
+
+export const DEFAULT_UNIFIED_BASE_URL = 'https://api.dexmond.com';
+export const DEFAULT_COMMERCE_BASE_URL = 'https://dexmond.com';
+export const VALID_TOOL_FORMATS = new Set(['openai', 'claude', 'gemini', 'mcp']);
+
+async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) {}
+    return { res, text, json };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildQuery(entries) {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(entries)) {
+    if (v !== undefined && v !== null && String(v).trim() !== '') {
+      qs.set(k, String(v).trim());
+    }
+  }
+  const s = qs.toString();
+  return s ? `?${s}` : '';
+}
+
+function isLegacyCommerceHost(baseUrl) {
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    return host === 'dexmond.com' || host === 'www.dexmond.com';
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * Discover Dexmond operational modules from EITHER:
+ *   - Unified API v1.4:  https://api.dexmond.com/v1/modules
+ *   - Commerce Gateway:  https://dexmond.com/api/v1/modules.php
+ *
+ * Works with zero API key required.
+ */
+export async function discoverModules(opts = {}) {
+  const gateway = opts.gateway ? String(opts.gateway).toLowerCase() : 'auto';
+  const defaultBase = (gateway === 'commerce' || gateway === 'php')
+    ? DEFAULT_COMMERCE_BASE_URL
+    : DEFAULT_UNIFIED_BASE_URL;
+  const rawBase = String(opts.baseUrl || defaultBase).replace(/\/+$/, '');
+  const timeoutMs = opts.timeoutMs ?? 30000;
+
+  const suffix = buildQuery({
+    module: opts.module,
+    category: opts.category,
+    maturity: opts.maturity,
+    access_class: opts.access_class ?? opts.accessClass,
+  });
+
+  const candidates = [];
+  if (rawBase.endsWith('/v1/modules') || rawBase.endsWith('/api/v1/modules.php')) {
+    candidates.push(`${rawBase}${suffix}`);
+  } else if (gateway === 'commerce' || gateway === 'php') {
+    candidates.push(`${rawBase}/api/v1/modules.php${suffix}`);
+  } else if (gateway === 'unified') {
+    candidates.push(`${rawBase}/v1/modules${suffix}`);
+  } else if (isLegacyCommerceHost(rawBase)) {
+    candidates.push(`${rawBase}/api/v1/modules.php${suffix}`);
+  } else {
+    candidates.push(`${rawBase}/v1/modules${suffix}`, `${rawBase}/api/v1/modules.php${suffix}`);
+  }
+
+  let lastRes = null;
+  let lastJson = null;
+  let lastText = '';
+  for (let i = 0; i < candidates.length; i += 1) {
+    const { res, json, text } = await fetchJsonWithTimeout(
+      candidates[i],
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      timeoutMs
+    );
+    lastRes = res;
+    lastJson = json;
+    lastText = text;
+    if (res.status === 404 && i + 1 < candidates.length) {
+      continue;
+    }
+    if (!res.ok || (json && json.ok === false)) {
+      throw new DexmondError(json?.message || json?.error || `Dexmond modules discovery HTTP ${res.status}`, {
+        status: res.status,
+        code: json?.error || `http_${res.status}`,
+        payload: json || text,
+      });
+    }
+    return json;
+  }
+
+  throw new DexmondError(lastJson?.message || lastJson?.error || `Dexmond modules discovery HTTP ${lastRes?.status || 0}`, {
+    status: lastRes?.status || 0,
+    code: lastJson?.error || `http_${lastRes?.status || 0}`,
+    payload: lastJson || lastText,
+  });
+}
+
+/**
+ * Fetch model-agnostic agent tool schemas from Unified API v1.4 (`GET /v1/tools`).
+ * Supports format: 'openai' | 'claude' | 'gemini' | 'mcp', plus optional `module` and `tier` filters.
+ */
+export async function fetchTools(opts = {}) {
+  const format = String(opts.format || 'openai').trim().toLowerCase();
+  if (!VALID_TOOL_FORMATS.has(format)) {
+    throw new DexmondError(`format must be one of: openai, claude, gemini, mcp (received "${opts.format}").`, {
+      status: 400,
+      code: 'INVALID_TOOL_FORMAT',
+    });
+  }
+  const envBase = typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '';
+  const rawBase = String(opts.baseUrl || envBase || DEFAULT_UNIFIED_BASE_URL).replace(/\/+$/, '');
+  const endpoint = rawBase.endsWith('/v1/tools') ? rawBase : `${rawBase}/v1/tools`;
+  const suffix = buildQuery({
+    format,
+    module: opts.module,
+    tier: opts.tier,
+  });
+  const timeoutMs = opts.timeoutMs ?? 30000;
+
+  const { res, json, text } = await fetchJsonWithTimeout(
+    `${endpoint}${suffix}`,
+    { method: 'GET', headers: { Accept: 'application/json' } },
+    timeoutMs
+  );
+  if (!res.ok || (json && json.ok === false)) {
+    throw new DexmondError(json?.message || json?.error || `Dexmond tools discovery HTTP ${res.status}`, {
+      status: res.status,
+      code: json?.error || `http_${res.status}`,
+      payload: json || text,
+    });
+  }
+  return json;
+}
+
+/**
+ * Fetch public unit economics & per-plan credit pricing (`GET /v1/billing/economics`).
+ */
+export async function getBillingEconomics(opts = {}) {
+  const envBase = typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '';
+  const rawBase = String(opts.baseUrl || envBase || DEFAULT_UNIFIED_BASE_URL).replace(/\/+$/, '');
+  const endpoint = rawBase.endsWith('/v1/billing/economics') ? rawBase : `${rawBase}/v1/billing/economics`;
+  const timeoutMs = opts.timeoutMs ?? 30000;
+
+  const { res, json, text } = await fetchJsonWithTimeout(
+    endpoint,
+    { method: 'GET', headers: { Accept: 'application/json' } },
+    timeoutMs
+  );
+  if (!res.ok) {
+    throw new DexmondError(json?.message || json?.error || `Dexmond billing economics HTTP ${res.status}`, {
+      status: res.status,
+      code: json?.error || `http_${res.status}`,
+      payload: json || text,
+    });
+  }
+  return json;
+}
+
+export class DexmondUnifiedClient {
+  /**
+   * @param {object} [opts]
+   * @param {string} [opts.apiKey]     Dexmond API key (defaults to process.env.DEXMOND_API_KEY)
+   * @param {string} [opts.baseUrl]    Unified API base URL (defaults to https://api.dexmond.com)
+   * @param {number} [opts.timeoutMs]  Request timeout in ms (default 30000)
+   * @param {number} [opts.maxRetries] Retries on 429/503 with same Idempotency-Key (default 2)
+   */
+  constructor(opts = {}) {
+    this.apiKey = opts.apiKey ?? (typeof process !== 'undefined' ? process.env.DEXMOND_API_KEY || '' : '');
+    this.baseUrl = (
+      opts.baseUrl
+      || (typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '')
+      || DEFAULT_UNIFIED_BASE_URL
+    ).replace(/\/+$/, '');
+    this.timeoutMs = opts.timeoutMs ?? 30000;
+    this.maxRetries = opts.maxRetries ?? 2;
+  }
+
+  async health() {
+    return this._publicGet('/v1/health');
+  }
+
+  async catalog() {
+    return this._publicGet('/v1/catalog');
+  }
+
+  async getProofPublicKey() {
+    return this._publicGet('/v1/proof/public-key');
+  }
+
+  async getBillingEconomics() {
+    return getBillingEconomics({ baseUrl: this.baseUrl, timeoutMs: this.timeoutMs });
+  }
+
+  async discoverModules(filters = {}) {
+    return discoverModules({
+      baseUrl: this.baseUrl,
+      gateway: filters.gateway || 'unified',
+      timeoutMs: this.timeoutMs,
+      ...filters,
+    });
+  }
+
+  async fetchTools(opts = {}) {
+    return fetchTools({
+      baseUrl: this.baseUrl,
+      timeoutMs: this.timeoutMs,
+      ...opts,
+    });
+  }
+
+  async usage() {
+    return this._fetchJson(`${this.baseUrl}/v1/billing/usage`, { method: 'GET' });
+  }
+
+  async execute(serviceId, params = {}, opts = {}) {
+    const idemKey = opts.idempotencyKey || ('dxu-' + crypto.randomBytes(12).toString('hex'));
+    const payload = {
+      service_id: serviceId,
+      params: params || {},
+    };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    if (opts.dryRun === true) payload.dry_run = true;
+    if (opts.async === true) payload.async = true;
+
+    return this._fetchJson(`${this.baseUrl}/v1/execute`, {
+      method: 'POST',
+      headers: { 'Idempotency-Key': idemKey },
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async submitJob(serviceId, params = {}, opts = {}) {
+    const payload = {
+      service_id: serviceId,
+      params: params || {},
+    };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    return this._fetchJson(`${this.baseUrl}/v1/jobs`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getJob(jobId) {
+    return this._fetchJson(`${this.baseUrl}/v1/jobs/${encodeURIComponent(jobId)}`, { method: 'GET' });
+  }
+
+  async listJobs(limit = 25) {
+    return this._fetchJson(`${this.baseUrl}/v1/jobs?limit=${encodeURIComponent(String(limit))}`, { method: 'GET' });
+  }
+
+  async waitForJob(jobId, { pollIntervalMs = 150, timeoutMs = 60000 } = {}) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() <= deadline) {
+      const job = await this.getJob(jobId);
+      if (job.status === 'completed' || job.status === 'failed') {
+        return job;
+      }
+      await new Promise((r) => setTimeout(r, pollIntervalMs));
+    }
+    throw new DexmondError(`Timed out waiting for async job ${jobId} after ${timeoutMs}ms`, {
+      status: 408,
+      code: 'JOB_POLL_TIMEOUT',
+    });
+  }
+
+  async executePipeline(steps, opts = {}) {
+    const payload = { steps };
+    if (opts.dryRun === true) payload.dry_run = true;
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    return this._fetchJson(`${this.baseUrl}/v1/execute/pipeline`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // --- Typed v1.4 Service Convenience Helpers ---
+
+  /** B-12 (`pilot-release-verify`): AUTODRONE pilot release stage-gate & telemetry chain verifier. */
+  async verifyPilotRelease(params, opts = {}) {
+    return this.execute('B-12', params, opts);
+  }
+
+  /** B-13 (`android-apk-inspect` / `prolab.apk_inspect`): Pure-memory static Android APK security audit. */
+  async inspectApk(input, opts = {}) {
+    let params;
+    if (typeof input === 'string') {
+      params = { apk_b64: input };
+    } else {
+      const src = input && typeof input === 'object' ? { ...input } : {};
+      if (!src.apk_b64 && (src.content_base64 || src.apk_base64)) {
+        src.apk_b64 = src.content_base64 || src.apk_base64;
+        delete src.content_base64;
+        delete src.apk_base64;
+      }
+      params = src;
+    }
+    return this.execute('B-13', params, opts);
+  }
+
+  /** I-05 (`drone-mission-validate`): AUTODRONE pre-flight geofence, obstacle, battery RTH & failsafe auditor. */
+  async validateDroneMission(params, opts = {}) {
+    return this.execute('I-05', params, opts);
+  }
+
+  /** I-06 (`drone-route-plan`): AUTODRONE bounded 3D A* obstacle-aware waypoint planner. */
+  async planDroneRoute(params, opts = {}) {
+    return this.execute('I-06', params, opts);
+  }
+
+  /** I-08 (`sentinel-policy-compile` / `sentinel.policy_compile`): Sentinel 2.0 firewall & K8s NetworkPolicy compiler. */
+  async compileSentinelPolicy(params, opts = {}) {
+    return this.execute('I-08', params, opts);
+  }
+
+  async _publicGet(path) {
+    const { res, json, text } = await fetchJsonWithTimeout(
+      `${this.baseUrl}${path}`,
+      { method: 'GET', headers: { Accept: 'application/json' } },
+      this.timeoutMs
+    );
+    if (!res.ok) {
+      throw new DexmondError(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, {
+        status: res.status,
+        code: json?.error || `http_${res.status}`,
+        payload: json || text,
+      });
+    }
+    return json;
+  }
+
+  async _fetchJson(url, init = {}) {
+    if (!this.apiKey) {
+      throw new DexmondError('Missing Dexmond API key. Set DEXMOND_API_KEY or pass { apiKey }.', {
+        status: 401,
+        code: 'missing_api_key',
+      });
+    }
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Dexmond-Key': this.apiKey,
+      'X-API-Key': this.apiKey,
+      ...(init.headers || {}),
+    };
+
+    let lastErr = null;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      try {
+        const { res, json, text } = await fetchJsonWithTimeout(url, { ...init, headers }, this.timeoutMs);
+        if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
+          const waitSec = Math.min(5, Number(json?.retry_after || (attempt + 1)));
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          continue;
+        }
+        if (!res.ok || (json && json.ok === false)) {
+          throw new DexmondError(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, {
+            status: res.status,
+            code: json?.error || `http_${res.status}`,
+            payload: json || text,
+          });
+        }
+        return json;
+      } catch (err) {
+        lastErr = err;
+        if (err instanceof DexmondError && err.status !== 429 && err.status !== 503) throw err;
+        if (attempt >= this.maxRetries) throw err;
+      }
+    }
+    throw lastErr;
+  }
+}
+
+export default DexmondUnifiedClient;

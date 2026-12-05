@@ -89,23 +89,44 @@ function flattenOperations(modulesOrResponse, options = {}) {
     if (allowedModules && !allowedModules.has(mod.module_id)) continue;
     for (const op of mod.operations || []) {
       if (onlyReadOnly && op.access_class !== 'read_only') continue;
-      const [service, operation] = String(op.operation || '').split('.');
-      if (!service || !operation) continue;
-      const toolName = `dexmond__${service}__${operation}`;
-      const schema = OPERATION_SCHEMAS[op.operation] || {
-        type: 'object',
-        properties: { input: { type: 'object', description: `Parameters for ${op.operation}` } },
-      };
-      const tag = `[${op.access_class || 'read_only'} | ${op.credit_cost ?? '?'} cr]`;
-      ops.push({
-        toolName,
-        service,
-        operation,
-        accessClass: op.access_class || 'read_only',
-        requiresConfirmation: Boolean(op.requires_explicit_confirmation),
-        description: `${tag} ${op.summary || op.operation}`,
-        schema,
-      });
+      if (op.operation && String(op.operation).includes('.')) {
+        const [service, operation] = String(op.operation).split('.');
+        if (!service || !operation) continue;
+        const toolName = `dexmond__${service}__${operation}`;
+        const schema = OPERATION_SCHEMAS[op.operation] || {
+          type: 'object',
+          properties: { input: { type: 'object', description: `Parameters for ${op.operation}` } },
+        };
+        const tag = `[${op.access_class || 'read_only'} | ${op.credit_cost ?? '?'} cr]`;
+        ops.push({
+          toolName,
+          service,
+          operation,
+          accessClass: op.access_class || 'read_only',
+          requiresConfirmation: Boolean(op.requires_explicit_confirmation),
+          description: `${tag} ${op.summary || op.operation}`,
+          schema,
+        });
+      } else if (op.service_id && op.slug) {
+        // Unified API v1.4 `/v1/modules` operation entry
+        const toolName = op.tool_name || `dexmond_${String(op.slug).replace(/-/g, '_')}`;
+        const aliasKey = Array.isArray(op.aliases) ? op.aliases.find((a) => OPERATION_SCHEMAS[a]) : null;
+        const schema = (aliasKey && OPERATION_SCHEMAS[aliasKey]) || {
+          type: 'object',
+          properties: {},
+          additionalProperties: true,
+        };
+        const tag = `[${op.service_id} | ${op.access_class || 'read_only'} | ${op.credits ?? '?'} cr]`;
+        ops.push({
+          toolName,
+          service: op.service_id,
+          operation: op.slug,
+          accessClass: op.access_class || 'read_only',
+          requiresConfirmation: Boolean(op.requires_confirmation),
+          description: `${tag} ${op.name || op.slug}`,
+          schema,
+        });
+      }
     }
   }
   return ops;

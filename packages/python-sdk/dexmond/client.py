@@ -1,4 +1,4 @@
-"""Official zero-dependency Python SDK for the Dexmond Commercial API Platform v3.1."""
+"""Official zero-dependency Python SDK for the Dexmond Commercial & Unified API v1.4 Platform (v3.5.0)."""
 
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
-
-class DexmondAPIError(Exception):
-    def __init__(self, message: str, status: int = 0, payload: Any = None) -> None:
-        super().__init__(message)
-        self.status = status
-        self.payload = payload
+from .errors import DexmondAPIError
+from .unified import (
+    DEFAULT_UNIFIED_BASE_URL,
+    DexmondUnifiedClient,
+    discover_modules,
+    fetch_tools,
+    get_billing_economics,
+)
 
 
 class _Namespace:
@@ -123,11 +125,15 @@ class DexmondClient:
         self,
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,
+        unified_base_url: Optional[str] = None,
         timeout: float = 30.0,
         max_retries: int = 2,
     ) -> None:
         self.api_key = api_key if api_key is not None else os.environ.get("DEXMOND_API_KEY", "")
         self.base_url = (base_url or os.environ.get("DEXMOND_API_BASE") or "https://dexmond.com").rstrip("/")
+        self.unified_base_url = (
+            unified_base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL
+        ).rstrip("/")
         self.timeout = timeout
         self.max_retries = max_retries
 
@@ -245,7 +251,7 @@ class DexmondClient:
         qs = f"?{urllib.parse.urlencode(params)}" if params else ""
         req = urllib.request.Request(
             f"{self.base_url}/api/v1/modules.php{qs}",
-            headers={"Accept": "application/json", "User-Agent": "dexmond-sdk-python/3.4.0"},
+            headers={"Accept": "application/json", "User-Agent": "dexmond-sdk-python/3.5.0"},
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
@@ -254,6 +260,72 @@ class DexmondClient:
     def get_module(self, module_id: str) -> Optional[Dict[str, Any]]:
         mods = self.list_modules(module=module_id).get("modules") or []
         return mods[0] if mods else None
+
+    def unified(self, *, base_url: Optional[str] = None, api_key: Optional[str] = None) -> DexmondUnifiedClient:
+        """Return a DexmondUnifiedClient configured with this client's API key & unified_base_url."""
+        return DexmondUnifiedClient(
+            api_key=self.api_key if api_key is None else api_key,
+            base_url=base_url or self.unified_base_url,
+            timeout=self.timeout,
+            max_retries=self.max_retries,
+        )
+
+    def discover_modules(
+        self,
+        *,
+        base_url: Optional[str] = None,
+        gateway: str = "auto",
+        module: Optional[str] = None,
+        category: Optional[str] = None,
+        maturity: Optional[str] = None,
+        access_class: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Discover operational modules from either /api/v1/modules.php or unified /v1/modules."""
+        return discover_modules(
+            base_url=base_url or self.base_url,
+            gateway=gateway,
+            module=module,
+            category=category,
+            maturity=maturity,
+            access_class=access_class,
+            timeout=self.timeout,
+        )
+
+    def fetch_tools(
+        self,
+        *,
+        format: str = "openai",
+        module: Optional[str] = None,
+        tier: Optional[str] = None,
+        base_url: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Fetch model-agnostic agent tool schemas from Unified API v1.4 (/v1/tools)."""
+        return fetch_tools(
+            format=format,
+            module=module,
+            tier=tier,
+            base_url=base_url or self.unified_base_url,
+            timeout=self.timeout,
+        )
+
+    def get_billing_economics(self, *, base_url: Optional[str] = None) -> Dict[str, Any]:
+        """Fetch public unit economics & per-plan pricing from Unified API v1.4 (/v1/billing/economics)."""
+        return get_billing_economics(base_url=base_url or self.unified_base_url, timeout=self.timeout)
+
+    def verify_pilot_release(self, manifest: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+        return self.unified().verify_pilot_release(manifest, **kwargs)
+
+    def inspect_apk(self, apk_b64: str, **kwargs: Any) -> Dict[str, Any]:
+        return self.unified().inspect_apk(apk_b64, **kwargs)
+
+    def validate_drone_mission(self, waypoints: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
+        return self.unified().validate_drone_mission(waypoints, **kwargs)
+
+    def plan_drone_route(self, start: Dict[str, Any], goal: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+        return self.unified().plan_drone_route(start, goal, **kwargs)
+
+    def compile_sentinel_policy(self, rules: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
+        return self.unified().compile_sentinel_policy(rules, **kwargs)
 
     def _request(
         self,
@@ -267,7 +339,7 @@ class DexmondClient:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "dexmond-sdk-python/3.4.0",
+            "User-Agent": "dexmond-sdk-python/3.5.0",
             "X-API-Key": self.api_key,
             **(extra_headers or {}),
         }

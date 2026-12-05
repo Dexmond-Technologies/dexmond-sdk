@@ -1,6 +1,22 @@
+import type {
+  ApkInspectParams,
+  BillingEconomicsResponse,
+  DexmondUnifiedClient,
+  DiscoverModulesOptions,
+  DroneMissionValidateParams,
+  DroneRoutePlanParams,
+  FetchToolsOptions,
+  PilotReleaseVerifyParams,
+  SentinelPolicyCompileParams,
+  UnifiedClientOptions,
+  UnifiedExecuteOptions,
+  UnifiedExecuteResponse,
+} from './unified.js';
+
 export interface DexmondClientOptions {
   apiKey?: string;
   baseUrl?: string;
+  unifiedBaseUrl?: string;
   timeoutMs?: number;
   maxRetries?: number;
 }
@@ -97,8 +113,48 @@ export class DexmondClient {
     registerWebhook(url: string, events?: string[]): Promise<Record<string, unknown>>;
     deleteWebhook(id: string): Promise<Record<string, unknown>>;
   };
+  modules: {
+    list(filters?: { module?: string; category?: string; access_class?: string }): Promise<Record<string, unknown>>;
+    get(moduleId: string): Promise<Record<string, unknown> | null>;
+  };
+
+  unified(opts?: UnifiedClientOptions): DexmondUnifiedClient;
+  discoverModules(opts?: DiscoverModulesOptions): Promise<Record<string, unknown>>;
+  fetchTools(opts?: FetchToolsOptions): Promise<Record<string, unknown>>;
+  getBillingEconomics(opts?: { baseUrl?: string; timeoutMs?: number }): Promise<BillingEconomicsResponse>;
+  verifyPilotRelease(params: PilotReleaseVerifyParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  inspectApk(input: string | ApkInspectParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
 }
 export default DexmondClient;
+
+export {
+  DEFAULT_UNIFIED_BASE_URL,
+  DEFAULT_COMMERCE_BASE_URL,
+  DexmondUnifiedClient,
+  discoverModules,
+  fetchTools,
+  getBillingEconomics,
+  type UnifiedToolFormat,
+  type UnifiedServiceTier,
+  type DiscoverModulesOptions,
+  type FetchToolsOptions,
+  type UnifiedExecuteOptions,
+  type UnifiedClientOptions,
+  type Point2D,
+  type Point3D,
+  type SphericalObstacle,
+  type PilotReleaseVerifyParams,
+  type ApkInspectParams,
+  type DroneMissionValidateParams,
+  type DroneRoutePlanParams,
+  type SentinelPolicyRule,
+  type SentinelPolicyCompileParams,
+  type UnifiedExecuteResponse,
+  type BillingEconomicsResponse,
+} from './unified.js';
 
 export {
   DexmondGuardError,

@@ -1,17 +1,17 @@
 /**
- * @dexmond/sdk v3.1.0 — Official Zero-Dependency JS/TS Client for Dexmond Commercial API Platform
+ * @dexmond/sdk v3.5.0 — Official Zero-Dependency JS/TS Client for Dexmond Commercial & Unified API v1.4 Platform
  */
 import crypto from 'node:crypto';
+import { DexmondError } from './errors.mjs';
+import {
+  DEFAULT_UNIFIED_BASE_URL,
+  DexmondUnifiedClient,
+  discoverModules,
+  fetchTools,
+  getBillingEconomics,
+} from './unified.mjs';
 
-export class DexmondError extends Error {
-  constructor(message, { status = 0, code = 'dexmond_error', payload = null } = {}) {
-    super(message);
-    this.name = 'DexmondError';
-    this.status = status;
-    this.code = code;
-    this.payload = payload;
-  }
-}
+export { DexmondError };
 
 export class DexmondClient {
   /**
@@ -24,6 +24,11 @@ export class DexmondClient {
   constructor(opts = {}) {
     this.apiKey = opts.apiKey ?? (typeof process !== 'undefined' ? process.env.DEXMOND_API_KEY || '' : '');
     this.baseUrl = (opts.baseUrl || (typeof process !== 'undefined' ? process.env.DEXMOND_API_BASE : '') || 'https://dexmond.com').replace(/\/+$/, '');
+    this.unifiedBaseUrl = (
+      opts.unifiedBaseUrl
+      || (typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '')
+      || DEFAULT_UNIFIED_BASE_URL
+    ).replace(/\/+$/, '');
     this.timeoutMs = opts.timeoutMs ?? 30000;
     this.maxRetries = opts.maxRetries ?? 2;
 
@@ -163,6 +168,67 @@ export class DexmondClient {
     return this.call('catalog', 'specs', {});
   }
 
+  /** Return a DexmondUnifiedClient configured with this client's API key & unifiedBaseUrl. */
+  unified(opts = {}) {
+    return new DexmondUnifiedClient({
+      apiKey: opts.apiKey ?? this.apiKey,
+      baseUrl: opts.baseUrl ?? this.unifiedBaseUrl,
+      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+      maxRetries: opts.maxRetries ?? this.maxRetries,
+    });
+  }
+
+  /** Discover operational modules from either /api/v1/modules.php or unified /v1/modules. */
+  async discoverModules(opts = {}) {
+    return discoverModules({
+      baseUrl: opts.baseUrl || this.baseUrl,
+      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+      ...opts,
+    });
+  }
+
+  /** Fetch model-agnostic agent tool schemas from Unified API v1.4 (/v1/tools). */
+  async fetchTools(opts = {}) {
+    return fetchTools({
+      baseUrl: opts.baseUrl || this.unifiedBaseUrl,
+      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+      ...opts,
+    });
+  }
+
+  /** Fetch public unit economics & per-plan pricing from Unified API v1.4 (/v1/billing/economics). */
+  async getBillingEconomics(opts = {}) {
+    return getBillingEconomics({
+      baseUrl: opts.baseUrl || this.unifiedBaseUrl,
+      timeoutMs: opts.timeoutMs ?? this.timeoutMs,
+    });
+  }
+
+  /** B-12 (pilot-release-verify) via Unified API v1.4. */
+  async verifyPilotRelease(params, opts = {}) {
+    return this.unified(opts).verifyPilotRelease(params, opts);
+  }
+
+  /** B-13 (android-apk-inspect / prolab.apk_inspect) via Unified API v1.4. */
+  async inspectApk(input, opts = {}) {
+    return this.unified(opts).inspectApk(input, opts);
+  }
+
+  /** I-05 (drone-mission-validate) via Unified API v1.4. */
+  async validateDroneMission(params, opts = {}) {
+    return this.unified(opts).validateDroneMission(params, opts);
+  }
+
+  /** I-06 (drone-route-plan) via Unified API v1.4. */
+  async planDroneRoute(params, opts = {}) {
+    return this.unified(opts).planDroneRoute(params, opts);
+  }
+
+  /** I-08 (sentinel-policy-compile / sentinel.policy_compile) via Unified API v1.4. */
+  async compileSentinelPolicy(params, opts = {}) {
+    return this.unified(opts).compileSentinelPolicy(params, opts);
+  }
+
   async call(service, operation, input = {}, opts = {}) {
     const idemKey = opts.idempotencyKey || ('dxsdk-' + crypto.randomBytes(12).toString('hex'));
     const body = JSON.stringify({
@@ -224,6 +290,15 @@ export class DexmondClient {
 }
 
 export default DexmondClient;
+
+export {
+  DEFAULT_UNIFIED_BASE_URL,
+  DEFAULT_COMMERCE_BASE_URL,
+  DexmondUnifiedClient,
+  discoverModules,
+  fetchTools,
+  getBillingEconomics,
+} from './unified.mjs';
 
 export {
   DexmondGuardError,

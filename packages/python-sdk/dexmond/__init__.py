@@ -15,10 +15,24 @@ from .middleware import (
     dexmond_shield,
     guard_openai_messages,
 )
+from .unified import (
+    DEFAULT_COMMERCE_BASE_URL,
+    DEFAULT_UNIFIED_BASE_URL,
+    DexmondUnifiedClient,
+    discover_modules,
+    fetch_tools,
+    get_billing_economics,
+)
 
 __all__ = [
     "DexmondClient",
+    "DexmondUnifiedClient",
     "DexmondAPIError",
+    "DEFAULT_UNIFIED_BASE_URL",
+    "DEFAULT_COMMERCE_BASE_URL",
+    "discover_modules",
+    "fetch_tools",
+    "get_billing_economics",
     "DexmondASGIMiddleware",
     "DexmondGuardError",
     "dexmond_shield",
@@ -32,4 +46,4 @@ __all__ = [
     "handle_gemini_function_call",
     "handle_openai_tool_call",
 ]
-__version__ = "3.4.0"
+__version__ = "3.5.0"

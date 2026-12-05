@@ -1,7 +1,7 @@
 {
   "name": "@dexmond/sdk",
-  "version": "3.4.0",
-  "description": "Official zero-dependency JS/TS SDK, CLI, AI/Web Middleware & Model-Agnostic LLM Tool Adapters (Claude, Gemini, OpenAI) for the Dexmond Operational Infrastructure.",
+  "version": "3.5.0",
+  "description": "Official zero-dependency JS/TS SDK, Unified API v1.4 Client, CLI, AI/Web Middleware & Model-Agnostic LLM Tool Adapters (Claude, Gemini, OpenAI, MCP) for the Dexmond Operational Infrastructure.",
   "type": "module",
   "main": "./index.mjs",
   "types": "./index.d.ts",
@@ -9,6 +9,10 @@
     ".": {
       "types": "./index.d.ts",
       "import": "./index.mjs"
+    },
+    "./unified": {
+      "types": "./unified.d.ts",
+      "import": "./unified.mjs"
     },
     "./middleware": {
       "types": "./middleware.d.ts",
@@ -25,6 +29,9 @@
   "files": [
     "index.mjs",
     "index.d.ts",
+    "errors.mjs",
+    "unified.mjs",
+    "unified.d.ts",
     "middleware.mjs",
     "middleware.d.ts",
     "adapters.mjs",

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Real MCP stdio JSON-RPC 2.0 end-to-end handshake & local loopback bridge verification:
- * Verifies initialize (v2.3.0), tools/list (24 tools incl. loopback ProLab & Sentinel bridges,
+ * Verifies initialize (v2.3.0), tools/list (28 tools incl. Unified API v1.4 AUTODRONE/discovery tools & loopback ProLab/Sentinel bridges,
  * zero internal-only polyclaw), prompts/list (4), prompts/get, resources/list (3), resources/read,
  * live 127.0.0.1 loopback bridge calls with confirmation-header enforcement, and SSRF rejection.
  */
@@ -108,11 +108,22 @@ try {
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 24, `Expected 24 tools, got ${tools.length}`);
+  assert.equal(tools.length, 28, `Expected 28 tools, got ${tools.length}`);
   assert.ok(tools.some((t) => t.name === 'dexmond_discover_modules'));
   assert.ok(tools.some((t) => t.name === 'dexmond_prolab_local_bridge'));
   assert.ok(tools.some((t) => t.name === 'dexmond_sentinel_edge_bridge'));
   assert.ok(!tools.some((t) => t.name === 'dexmond_polyclaw_analyze'), 'Internal-only polyclaw must not be exposed in MCP');
+  for (const name of [
+    'dexmond_pilot_release_verify',
+    'dexmond_drone_mission_validate',
+    'dexmond_drone_route_plan',
+    'dexmond_unified_tools_discover',
+  ]) {
+    const found = tools.find((t) => t.name === name);
+    assert.ok(found, `Missing expected v2.3.0 MCP tool: ${name}`);
+    assert.equal(found.annotations?.readOnlyHint, true, `${name} must declare readOnlyHint: true`);
+    assert.equal(found.annotations?.destructiveHint, false, `${name} must declare destructiveHint: false`);
+  }
 
   const prompts = responses.get(3)?.result?.prompts || [];
   assert.equal(prompts.length, 4, `Expected 4 prompts, got ${prompts.length}`);
