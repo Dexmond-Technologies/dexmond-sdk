@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
   "name": "com.dexmond/dexmond-mcp",
-  "title": "Dexmond Commercial & Unified API v1.4 MCP Server (27 Security, Malware, SQL/RLS, AUTODRONE & Compliance Tools)",
-  "description": "Zero-dependency official MCP server exposing 27 EU-hosted zero-payload-persistence tools: Dexmond Shield DLP v2 & Prompt Guard v2, MIE V1.0, Android ProLab APK Audit, SQL-Alpha RLS Audit, Agent Law EU GDPR/AI Act, CypherNight Crypto/Forensics, Sentinel 2.0 Firewall Compiler, Project Elysium Orbital Decay, AUTODRONE Safety & 3D Route Planning (B-12, I-05, I-06), Unified API v1.4 Model-Agnostic Tool Discovery, Orbital/Global Risk Intel & Zero-Leak AI.",
+  "title": "Dexmond Commercial, Unified API v1.4 & Edge Bridge MCP Server (28 Security, Malware, SQL/RLS, AUTODRONE & Compliance Tools)",
+  "description": "Zero-dependency official MCP server exposing 28 EU-hosted zero-payload-persistence & loopback edge bridge tools: Dexmond Shield DLP v2 & Prompt Guard v2, MIE V1.0, Android ProLab APK Audit & Loopback Bridge, SQL-Alpha RLS Audit, Agent Law EU GDPR/AI Act, CypherNight Crypto/Forensics, Sentinel 2.0 Firewall Compiler & Edge Bridge, Project Elysium Orbital Decay, AUTODRONE Safety & 3D Route Planning (B-12, I-05, I-06), Unified API v1.4 Model-Agnostic Tool Discovery, Orbital/Global Risk Intel & Zero-Leak AI.",
   "version": "2.3.0",
   "homepage": "https://dexmond.com/integrations.html",
   "repository": {
@@ -43,5 +43,5 @@
   "pricing": "https://dexmond.com/pricing.html",
   "trustCenter": "https://dexmond.com/security-trust.html",
   "license": "MIT",
-  "toolCount": 27
+  "toolCount": 28
 }
