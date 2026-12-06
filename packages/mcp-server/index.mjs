@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.6.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Official Dexmond Technologies MCP Server v2.7.0 (Zero-Dependency stdio JSON-RPC 2.0)
  * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite + Local Loopback Edge Bridges
- * (33 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
+ * (34 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
  * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
@@ -37,6 +37,19 @@ const TOOLS = [
     operation: 'prompt_guard',
     description: 'Inspect prompts or tool outputs for prompt injection, jailbreaks, system-prompt exfiltration, and invisible Unicode attacks (20 credits).',
     inputSchema: { type: 'object', required: ['text'], properties: { text: { type: 'string' } } },
+  },
+  {
+    name: 'dexmond_mcp_audit',
+    service: 'shield',
+    operation: 'mcp_audit',
+    description: 'Audit another MCP server tools/list JSON manifest for tool-poisoning directives, BiDi Unicode smuggling, credential-in-argument leaks, missing/contradictory MCP 2025-06-18 annotations, and unconstrained shell/SQL/SSRF sinks (20 credits).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tools: { type: 'array', items: { type: 'object' }, description: 'MCP tools[] array to audit.' },
+        json: { type: 'string', description: 'Optional raw JSON string containing tools[] or JSON-RPC result.tools[].' },
+      },
+    },
   },
   {
     name: 'dexmond_domain_audit',
@@ -657,7 +670,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.6.0';
+const SERVER_VERSION = '2.7.0';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const MUTATING_TOOLS = new Set([
@@ -827,7 +840,7 @@ rl.on('line', async (line) => {
             uri,
             mimeType: 'application/json',
             text: JSON.stringify({
-              total_assertions: 143,
+              total_assertions: 148,
               prompt_guard_v2: { attacks_caught: '25/25', benign_fpr: '0.0%' },
               shield_dlp_v2: { detectors: 62, recall: '25/25', benign_fpr: '0.0%' },
               mie_malware_hashes: 29737,

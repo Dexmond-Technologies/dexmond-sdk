@@ -104,11 +104,12 @@ try {
 
   const init = responses.get(1)?.result;
   assert.equal(init?.serverInfo?.name, 'dexmond-mcp');
-  assert.equal(init?.serverInfo?.version, '2.6.0');
+  assert.equal(init?.serverInfo?.version, '2.7.0');
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 33, `Expected 33 tools, got ${tools.length}`);
+  assert.equal(tools.length, 34, `Expected 34 tools, got ${tools.length}`);
+  assert.ok(tools.some((t) => t.name === 'dexmond_mcp_audit'), 'Missing v2.7.0 dexmond_mcp_audit tool');
   for (const t of tools) {
     assert.ok(t.annotations, `Tool ${t.name} missing MCP annotations`);
     assert.equal(typeof t.annotations.title, 'string', `Tool ${t.name} missing annotations.title`);
@@ -145,7 +146,7 @@ try {
   const resources = responses.get(5)?.result?.resources || [];
   assert.equal(resources.length, 3, `Expected 3 resources, got ${resources.length}`);
   const bench = JSON.parse(responses.get(6)?.result?.contents?.[0]?.text || '{}');
-  assert.equal(bench.total_assertions, 143);
+  assert.equal(bench.total_assertions, 148);
 
   // Verify live loopback bridge calls + confirmation header invariants
   const r7 = JSON.parse(responses.get(7)?.result?.content?.[0]?.text || '{}');

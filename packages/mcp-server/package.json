@@ -1,7 +1,7 @@
 {
   "name": "@dexmond/mcp-server",
-  "version": "2.6.0",
-  "description": "Official zero-dependency Dexmond Technologies MCP Server — exposes 33 annotated EU-hosted operational security, AUTODRONE safety, Sentinel DPI, SBOM/LOD, StealthDrive, Attack-Path Solver, Unified API v1.4 discovery & loopback edge bridge tools (Sentinel & Android ProLab), 4 built-in slash prompts & 3 resources (MCP 2025-06-18) to Claude Code, Cursor, Gemini, Windsurf & MCP agents.",
+  "version": "2.7.0",
+  "description": "Official zero-dependency Dexmond Technologies MCP Server — exposes 34 annotated EU-hosted operational security (incl. dexmond_mcp_audit), AUTODRONE safety, Sentinel DPI, SBOM/LOD, StealthDrive, Attack-Path Solver, Unified API v1.4 discovery & loopback edge bridge tools (Sentinel & Android ProLab), 4 built-in slash prompts & 3 resources (MCP 2025-06-18) to Claude Code, Cursor, Gemini, Windsurf & MCP agents.",
   "type": "module",
   "bin": {
     "dexmond-mcp": "./index.mjs"

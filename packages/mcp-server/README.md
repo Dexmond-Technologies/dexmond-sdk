@@ -1,4 +1,4 @@
-# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.6.0 — 33 Annotated Native Tools)
+# Official Dexmond MCP Server (`@dexmond/mcp-server` v2.7.0 — 34 Annotated Native Tools)
 
 **The models provide the intelligence. Dexmond provides the operational environments.**
 
