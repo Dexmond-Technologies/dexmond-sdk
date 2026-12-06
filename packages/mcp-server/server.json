@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
   "name": "com.dexmond/dexmond-mcp",
-  "title": "Dexmond MCP Server (33 Security, Compliance, Malware & Edge Bridge Tools)",
-  "description": "Zero-dependency MCP server: 33 EU-hosted DLP, prompt-guard, SQL, malware, firewall & ProLab tools.",
+  "title": "Dexmond MCP Server (34 Security, MCP Audit, Compliance, Malware & Edge Bridge Tools)",
+  "description": "Zero-dependency MCP server: 34 EU-hosted DLP, prompt-guard, MCP audit, SQL, malware, firewall & ProLab tools.",
   "version": "2.7.0",
   "websiteUrl": "https://dexmond.com/integrations.html",
   "repository": {
