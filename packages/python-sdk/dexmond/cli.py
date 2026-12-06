@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 
 from . import __version__
 from .client import DexmondAPIError, DexmondClient
+from .unified import DexmondUnifiedClient
 
 USER_AGENT = f"dexmond-sdk-python/{__version__}"
 
@@ -195,6 +196,48 @@ def _run_doctor(client: DexmondClient) -> Dict[str, Any]:
     }
 
 
+def _run_mcp_check(target_url: Optional[str], api_key: Optional[str]) -> Dict[str, Any]:
+    raw_base = (target_url or os.environ.get("DEXMOND_UNIFIED_API_URL") or "https://api.dexmond.com").strip().rstrip("/")
+    if raw_base.endswith("/mcp"):
+        raw_base = raw_base[:-4]
+    u = DexmondUnifiedClient(api_key=api_key, base_url=raw_base)
+    t0 = time.monotonic()
+    init = u.mcp_initialize({"name": "dexmond-py-cli", "version": __version__})
+    tools = u.mcp_list_tools()
+    secret_args = {"api_key", "apikey", "secret", "password", "passwd", "access_token", "auth_token", "private_key"}
+    missing_annotations: List[str] = []
+    credential_arg_warnings: List[str] = []
+    read_only = 0
+    mutating = 0
+    for t in tools:
+        name = str(t.get("name") or "(unnamed)")
+        ann = t.get("annotations") if isinstance(t, dict) else None
+        if not isinstance(ann, dict) or not isinstance(ann.get("readOnlyHint"), bool) or not isinstance(ann.get("destructiveHint"), bool):
+            missing_annotations.append(name)
+        elif ann["readOnlyHint"]:
+            read_only += 1
+        else:
+            mutating += 1
+        props = ((t.get("inputSchema") or {}).get("properties") or {}) if isinstance(t, dict) else {}
+        if isinstance(props, dict):
+            for k in props.keys():
+                if str(k).lower().replace("-", "_") in secret_args:
+                    credential_arg_warnings.append(f"{name}.{k}")
+    return {
+        "ok": len(missing_annotations) == 0 and len(credential_arg_warnings) == 0,
+        "endpoint": f"{raw_base}/mcp",
+        "latency_ms": round((time.monotonic() - t0) * 1000),
+        "protocol_version": init.get("protocolVersion") if isinstance(init, dict) else None,
+        "server_info": init.get("serverInfo") if isinstance(init, dict) else None,
+        "tool_count": len(tools),
+        "annotated_count": len(tools) - len(missing_annotations),
+        "read_only_count": read_only,
+        "mutating_count": mutating,
+        "missing_annotations": missing_annotations,
+        "credential_arg_warnings": credential_arg_warnings,
+    }
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="dexmond-py",
@@ -209,6 +252,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_mods = sub.add_parser("modules", help="Discover live Dexmond operational modules & safety classifications (no key required)")
     p_mods.add_argument("module_id", nargs="?", default=None, help="Optional module_id (e.g. sentinel, prolab, shield)")
+
+    p_mcp = sub.add_parser("mcp-check", help="Verify a Streamable-HTTP MCP server (annotations & credential-arg security audit)")
+    p_mcp.add_argument("url", nargs="?", default=None, help="MCP server base URL or /mcp URL (default: https://api.dexmond.com)")
 
     sub.add_parser("status", help="Fetch live Dexmond platform telemetry")
 
@@ -243,6 +289,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0 if report["ok"] else 1
         elif args.cmd == "modules":
             res = client.get_module(args.module_id) if args.module_id else client.list_modules()
+        elif args.cmd == "mcp-check":
+            report = _run_mcp_check(args.url, args.api_key or os.environ.get("DEXMOND_API_KEY"))
+            print(json.dumps(report, indent=2))
+            return 0 if report["ok"] else 1
         elif args.cmd == "status":
             res = client.status()
         elif args.cmd == "prompt-guard":
@@ -259,7 +309,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             res = client.demo("law.gdpr_screen", {"text": text}) if args.demo else client.law_gdpr_screen(text, mode="deep" if args.deep else "deterministic")
         elif args.cmd == "hash":
             if args.demo:
-                raise SystemExit("hash lookup requires DEXMOND_API_KEY (250 free credits at https://dexmond.com/register.php).")
+                raise SystemExit("hash lookup requires DEXMOND_API_KEY (5,000 free welcome credits at https://dexmond.com/register.php).")
             res = client.mie.hash_reputation(args.digest)
         else:
             raise SystemExit(f"Unknown command: {args.cmd}")

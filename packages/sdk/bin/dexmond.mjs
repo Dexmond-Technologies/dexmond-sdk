@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DexmondClient } from '../index.mjs';
+import { DexmondUnifiedClient } from '../unified.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.DEXMOND_CONFIG_PATH || path.join(os.homedir(), '.dexmond', 'config.json');
@@ -168,13 +169,57 @@ async function runDoctor(client) {
   };
 }
 
+async function runMcpCheck(targetUrl, apiKey) {
+  const rawBase = String(targetUrl || process.env.DEXMOND_UNIFIED_API_URL || 'https://api.dexmond.com')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/mcp$/, '');
+  const u = new DexmondUnifiedClient({ baseUrl: rawBase, apiKey });
+  const t0 = Date.now();
+  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.6.1' });
+  const tools = await u.mcpListTools();
+  const secretArgRe = /^(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|private[_-]?key)$/i;
+  const missingAnnotations = [];
+  const credentialArgWarnings = [];
+  let readOnlyCount = 0;
+  let mutatingCount = 0;
+  for (const t of tools) {
+    const ann = t && t.annotations;
+    if (!ann || typeof ann.readOnlyHint !== 'boolean' || typeof ann.destructiveHint !== 'boolean') {
+      missingAnnotations.push(t?.name || '(unnamed)');
+    } else if (ann.readOnlyHint) {
+      readOnlyCount += 1;
+    } else {
+      mutatingCount += 1;
+    }
+    const props = t?.inputSchema?.properties || {};
+    for (const k of Object.keys(props)) {
+      if (secretArgRe.test(k)) credentialArgWarnings.push(`${t?.name || '(unnamed)'}.${k}`);
+    }
+  }
+  return {
+    ok: missingAnnotations.length === 0 && credentialArgWarnings.length === 0,
+    endpoint: `${rawBase}/mcp`,
+    latency_ms: Date.now() - t0,
+    protocol_version: init?.protocolVersion || null,
+    server_info: init?.serverInfo || null,
+    tool_count: tools.length,
+    annotated_count: tools.length - missingAnnotations.length,
+    read_only_count: readOnlyCount,
+    mutating_count: mutatingCount,
+    missing_annotations: missingAnnotations,
+    credential_arg_warnings: credentialArgWarnings,
+  };
+}
+
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log(`Dexmond CLI v3.5.2 — Operational Infrastructure for AI Agents
+    console.log(`Dexmond CLI v3.6.1 — Operational Infrastructure for AI Agents
 Setup & Diagnostics:
   dexmond init --key dx_live_... [--base https://dexmond.com]
   dexmond doctor                   Verify Node runtime, API key, live modules & loopback bridges
   dexmond modules [module_id]      Discover verified commercial modules & safety classifications
+  dexmond mcp-check [url]          Verify a Streamable-HTTP MCP server (annotations & key-leak audit)
   dexmond balance                  Check plan & available prepaid credits
   dexmond status                   Check live platform & feed telemetry
   dexmond catalog                  List all active Dexmond API products
@@ -237,6 +282,12 @@ Jobs & Universal Caller:
 
   if (cmd === 'modules') {
     return out(args[0] ? await client.modules.get(args[0]) : await client.modules.list());
+  }
+
+  if (cmd === 'mcp-check') {
+    const report = await runMcpCheck(args[0], client.apiKey);
+    out(report);
+    process.exit(report.ok ? 0 : 1);
   }
 
   if (cmd === 'install-mcp') {
