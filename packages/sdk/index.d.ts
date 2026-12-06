@@ -61,6 +61,7 @@ export class DexmondClient {
   shield: {
     dlpScan(text: string, extra?: Record<string, unknown>): Promise<DexmondResponse>;
     promptGuard(text: string): Promise<DexmondResponse>;
+    mcpAudit(manifestOrTools: string | Array<Record<string, unknown>> | Record<string, unknown>): Promise<DexmondResponse>;
     artifactInspect(input: Record<string, unknown>): Promise<DexmondResponse>;
     domainAudit(domain: string): Promise<DexmondResponse>;
   };

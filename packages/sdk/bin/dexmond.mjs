@@ -220,6 +220,7 @@ Setup & Diagnostics:
   dexmond doctor                   Verify Node runtime, API key, live modules & loopback bridges
   dexmond modules [module_id]      Discover verified commercial modules & safety classifications
   dexmond mcp-check [url]          Verify a Streamable-HTTP MCP server (annotations & key-leak audit)
+  dexmond mcp-audit <file.json>    Audit an MCP tools/list JSON manifest via shield.mcp_audit
   dexmond balance                  Check plan & available prepaid credits
   dexmond status                   Check live platform & feed telemetry
   dexmond catalog                  List all active Dexmond API products
@@ -288,6 +289,10 @@ Jobs & Universal Caller:
     const report = await runMcpCheck(args[0], client.apiKey);
     out(report);
     process.exit(report.ok ? 0 : 1);
+  }
+  if (cmd === 'mcp-audit') {
+    const raw = readFileOrText(args.join(' '));
+    return out(await client.shield.mcpAudit(raw));
   }
 
   if (cmd === 'install-mcp') {

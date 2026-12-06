@@ -256,6 +256,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_mcp = sub.add_parser("mcp-check", help="Verify a Streamable-HTTP MCP server (annotations & credential-arg security audit)")
     p_mcp.add_argument("url", nargs="?", default=None, help="MCP server base URL or /mcp URL (default: https://api.dexmond.com)")
 
+    p_mcpa = sub.add_parser("mcp-audit", help="Audit an MCP tools/list JSON manifest for tool poisoning, key leaks & annotations")
+    p_mcpa.add_argument("json_text", nargs="?", default=None)
+    p_mcpa.add_argument("--file", default=None)
+
     sub.add_parser("status", help="Fetch live Dexmond platform telemetry")
 
     p_pg = sub.add_parser("prompt-guard", help="Scan text for prompt injection, jailbreaks & smuggling")
@@ -293,6 +297,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             report = _run_mcp_check(args.url, args.api_key or os.environ.get("DEXMOND_API_KEY"))
             print(json.dumps(report, indent=2))
             return 0 if report["ok"] else 1
+        elif args.cmd == "mcp-audit":
+            raw = _read_text(args.json_text, args.file)
+            res = client.demo("shield.mcp_audit", {"json": raw}) if args.demo else client.mcp_audit(raw)
         elif args.cmd == "status":
             res = client.status()
         elif args.cmd == "prompt-guard":

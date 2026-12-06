@@ -1,6 +1,6 @@
 {
   "name": "@dexmond/sdk",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "description": "Official zero-dependency JS/TS SDK, Unified API v1.4 Client, CLI, AI/Web Middleware & Model-Agnostic LLM Tool Adapters (Claude, Gemini, OpenAI, MCP) for the Dexmond Operational Infrastructure.",
   "type": "module",
   "main": "./index.mjs",

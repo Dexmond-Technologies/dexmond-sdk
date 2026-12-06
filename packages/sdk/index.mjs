@@ -36,6 +36,7 @@ export class DexmondClient {
       dlpScan: (text, extra = {}) => this.call('shield', 'dlp_scan', { text, ...extra }),
       dlpBatch: (items, extra = {}) => this.call('shield', 'dlp_batch', { items, ...extra }, { units: Math.max(1, Math.min(50, items.length)) }),
       promptGuard: (text) => this.call('shield', 'prompt_guard', { text }),
+      mcpAudit: (manifestOrTools) => this.call('shield', 'mcp_audit', typeof manifestOrTools === 'string' ? { json: manifestOrTools } : (Array.isArray(manifestOrTools) ? { tools: manifestOrTools } : manifestOrTools)),
       artifactInspect: (input) => this.call('shield', 'artifact_inspect', input),
       domainAudit: (domain) => this.call('shield', 'domain_audit', { domain }),
     };

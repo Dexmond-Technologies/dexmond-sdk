@@ -59,6 +59,15 @@ class ShieldAPI(_Namespace):
             body["deep_scan"] = True
         return self._call("prompt_guard", body)
 
+    def mcp_audit(self, manifest_or_tools: Any) -> Dict[str, Any]:
+        if isinstance(manifest_or_tools, str):
+            body: Dict[str, Any] = {"json": manifest_or_tools}
+        elif isinstance(manifest_or_tools, list):
+            body = {"tools": manifest_or_tools}
+        else:
+            body = dict(manifest_or_tools or {})
+        return self._call("mcp_audit", body)
+
     def artifact_inspect(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         return self._call("artifact_inspect", payload)
 
@@ -160,6 +169,9 @@ class DexmondClient:
 
     def prompt_guard(self, text: str, deep_scan: bool = False) -> Dict[str, Any]:
         return self.shield.prompt_guard(text, deep_scan=deep_scan)
+
+    def mcp_audit(self, manifest_or_tools: Any) -> Dict[str, Any]:
+        return self.shield.mcp_audit(manifest_or_tools)
 
     def dlp_scan(self, text: str, include_pii: bool = True, redact: bool = True) -> Dict[str, Any]:
         return self.shield.dlp_scan(text, include_pii=include_pii, redact=redact)
