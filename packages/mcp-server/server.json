@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
   "name": "com.dexmond/dexmond-mcp",
   "title": "Dexmond MCP Server (34 Security, MCP Audit, Compliance, Malware & Edge Bridge Tools)",
-  "description": "Zero-dependency MCP server: 34 EU-hosted DLP, prompt-guard, MCP audit, SQL, malware, firewall & ProLab tools.",
+  "description": "Zero-dependency MCP server: 34 EU-hosted DLP, prompt-guard, MCP audit, SQL, malware & edge tools.",
   "version": "2.7.0",
   "websiteUrl": "https://dexmond.com/integrations.html",
   "repository": {
@@ -21,7 +21,7 @@
       "environmentVariables": [
         {
           "name": "DEXMOND_API_KEY",
-          "description": "Dexmond dx_live_... API key from https://dexmond.com/dashboard.html#developer (250 free starter credits included)",
+          "description": "Dexmond dx_live_... API key from https://dexmond.com/dashboard.html#developer (5,000 free welcome credits included)",
           "isRequired": true,
           "isSecret": true
         },

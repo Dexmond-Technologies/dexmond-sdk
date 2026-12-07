@@ -9,7 +9,7 @@ startCommand:
       dexmondApiKey:
         type: string
         title: Dexmond API Key
-        description: "Your dx_live_... API key from https://dexmond.com/dashboard.html#developer (250 free welcome credits included)"
+        description: "Your dx_live_... API key from https://dexmond.com/dashboard.html#developer (5,000 free welcome credits included)"
       dexmondApiUrl:
         type: string
         default: "https://dexmond.com/api/v1/commerce.php"
