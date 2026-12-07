@@ -1,4 +1,4 @@
-# Smithery / MCP Directory Manifest for @dexmond/mcp-server v2.7.0
+# Smithery / MCP Directory Manifest for @dexmond/mcp-server v2.7.1
 startCommand:
   type: stdio
   configSchema:
