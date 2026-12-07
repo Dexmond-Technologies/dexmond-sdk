@@ -1,5 +1,7 @@
 # Dexmond Official SDKs, CLI, MCP Server & GitHub Action
 
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Dexmond%20Security%20Gate-blue?logo=github)](https://github.com/marketplace/actions/dexmond-security-gate)
+[![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-com.dexmond%2Fdexmond--mcp-00f0ff)](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond)
 [![npm @dexmond/sdk](https://img.shields.io/npm/v/@dexmond/sdk?label=%40dexmond%2Fsdk&color=00b8cc)](https://www.npmjs.com/package/@dexmond/sdk)
 [![npm @dexmond/mcp-server](https://img.shields.io/npm/v/@dexmond/mcp-server?label=%40dexmond%2Fmcp-server&color=00b8cc)](https://www.npmjs.com/package/@dexmond/mcp-server)
 [![PyPI dexmond-sdk](https://img.shields.io/pypi/v/dexmond-sdk?label=dexmond-sdk&color=10d98b)](https://pypi.org/project/dexmond-sdk/)
@@ -10,19 +12,20 @@
 
 Official zero-dependency developer packages for the **Dexmond Commercial API & Unified Agent Platform** — connect **Claude**, **Gemini**, **OpenAI**, or local models to specialized operational modules (Sentinel 2.0 firewall, Android ProLab, Shield DLP/Prompt Guard, MIE malware inspection, SQL-Alpha, CypherNight, Law GDPR/AI Act, Elysium orbital, AUTODRONE) under one prepaid API key.
 
-- **Free starter credits:** Every verified account gets **250 free credits** at https://dexmond.com/register.php (`+500` with promo code `DEXMOND2026`).
+- **Free starter credits:** Every verified account gets **5,000 free welcome credits (€5.00 value)** at https://dexmond.com/register.php (`+500` with promo code `DEXMOND2026`).
+- **GitHub Marketplace Action:** https://github.com/marketplace/actions/dexmond-security-gate (`uses: Dexmond-Technologies/dexmond-gate-action@v1`)
 - **Live Module Discovery (no key required):** https://dexmond.com/api/v1/modules.php
-- **16 Runnable Recipes (`--demo` mode + Claude/Gemini/OpenAI + Loopback Bridges):** https://github.com/Dexmond-Technologies/dexmond-cookbook
+- **18 Runnable Recipes (`--demo` mode + Claude/Gemini/OpenAI + Loopback Bridges):** https://github.com/Dexmond-Technologies/dexmond-cookbook
 - **Integrations Hub & Docs:** https://dexmond.com/modules.html · https://dexmond.com/integrations.html · https://dexmond.com/api-docs.html
 
 ## Packages in This Repository
 
 | Package | Registry | Directory | Install / Usage |
 |---|---|---|---|
-| **`@dexmond/sdk` (`v3.5.0`)** | [npm](https://www.npmjs.com/package/@dexmond/sdk) | [`packages/sdk`](packages/sdk) | `npm install @dexmond/sdk` (Client + Express/Next/Vercel Middleware + Claude/Gemini/OpenAI Adapters + Unified API v1.4) |
-| **`@dexmond/mcp-server` (`v2.4.0`)** | [npm](https://www.npmjs.com/package/@dexmond/mcp-server) | [`packages/mcp-server`](packages/mcp-server) | `npx -y @dexmond/mcp-server` (28 MCP tools incl. loopback Sentinel & Android ProLab edge bridges) |
-| **`dexmond-sdk` (`v3.5.0`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
-| **`dexmond-gate` Action** | GitHub Actions | [`actions/dexmond-gate`](actions/dexmond-gate) | `uses: Dexmond-Technologies/dexmond-gate-action@v1` |
+| **`@dexmond/sdk` (`v3.6.2`)** | [npm](https://www.npmjs.com/package/@dexmond/sdk) | [`packages/sdk`](packages/sdk) | `npm install @dexmond/sdk` (Client + Streamable-HTTP MCP + Express/Next/Vercel Middleware + Claude/Gemini/OpenAI Adapters) |
+| **`@dexmond/mcp-server` (`v2.7.1`)** | [npm](https://www.npmjs.com/package/@dexmond/mcp-server) · [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond) | [`packages/mcp-server`](packages/mcp-server) | `npx -y @dexmond/mcp-server` (34 MCP `2025-06-18` annotated tools incl. Sentinel & Android ProLab edge bridges) |
+| **`dexmond-sdk` (`v3.6.2`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
+| **`dexmond-gate` Action (`v1.2.1`)** | [GitHub Marketplace](https://github.com/marketplace/actions/dexmond-security-gate) | [`actions/dexmond-gate`](actions/dexmond-gate) | `uses: Dexmond-Technologies/dexmond-gate-action@v1` |
 
 ## 10-Second Quickstarts
 
