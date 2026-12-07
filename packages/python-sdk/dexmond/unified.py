@@ -468,7 +468,7 @@ class DexmondUnifiedClient:
         if params is not None:
             payload["params"] = params
         req = urllib.request.Request(
-            f"{self.base_url}/mcp",
+            f"{self.base_url}/v1/mcp",
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",

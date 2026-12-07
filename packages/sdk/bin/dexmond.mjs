@@ -173,7 +173,7 @@ async function runMcpCheck(targetUrl, apiKey) {
   const rawBase = String(targetUrl || process.env.DEXMOND_UNIFIED_API_URL || 'https://api.dexmond.com')
     .trim()
     .replace(/\/+$/, '')
-    .replace(/\/mcp$/, '');
+    .replace(/\/v1\/mcp$|\/mcp$/, '');
   const u = new DexmondUnifiedClient({ baseUrl: rawBase, apiKey });
   const t0 = Date.now();
   const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.6.1' });
@@ -199,7 +199,7 @@ async function runMcpCheck(targetUrl, apiKey) {
   }
   return {
     ok: missingAnnotations.length === 0 && credentialArgWarnings.length === 0,
-    endpoint: `${rawBase}/mcp`,
+    endpoint: `${rawBase}/v1/mcp`,
     latency_ms: Date.now() - t0,
     protocol_version: init?.protocolVersion || null,
     server_info: init?.serverInfo || null,

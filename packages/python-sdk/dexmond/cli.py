@@ -198,7 +198,9 @@ def _run_doctor(client: DexmondClient) -> Dict[str, Any]:
 
 def _run_mcp_check(target_url: Optional[str], api_key: Optional[str]) -> Dict[str, Any]:
     raw_base = (target_url or os.environ.get("DEXMOND_UNIFIED_API_URL") or "https://api.dexmond.com").strip().rstrip("/")
-    if raw_base.endswith("/mcp"):
+    if raw_base.endswith("/v1/mcp"):
+        raw_base = raw_base[:-7]
+    elif raw_base.endswith("/mcp"):
         raw_base = raw_base[:-4]
     u = DexmondUnifiedClient(api_key=api_key, base_url=raw_base)
     t0 = time.monotonic()
@@ -225,7 +227,7 @@ def _run_mcp_check(target_url: Optional[str], api_key: Optional[str]) -> Dict[st
                     credential_arg_warnings.append(f"{name}.{k}")
     return {
         "ok": len(missing_annotations) == 0 and len(credential_arg_warnings) == 0,
-        "endpoint": f"{raw_base}/mcp",
+        "endpoint": f"{raw_base}/v1/mcp",
         "latency_ms": round((time.monotonic() - t0) * 1000),
         "protocol_version": init.get("protocolVersion") if isinstance(init, dict) else None,
         "server_info": init.get("serverInfo") if isinstance(init, dict) else None,

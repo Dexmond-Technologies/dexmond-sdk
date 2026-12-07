@@ -3,13 +3,27 @@
   "name": "com.dexmond/dexmond-mcp",
   "title": "Dexmond MCP Server (34 Security, MCP Audit, Compliance, Malware & Edge Bridge Tools)",
   "description": "Zero-dependency MCP server: 34 EU-hosted DLP, prompt-guard, MCP audit, SQL, malware & edge tools.",
-  "version": "2.7.1",
+  "version": "2.7.2",
   "websiteUrl": "https://dexmond.com/integrations.html",
   "repository": {
     "url": "https://github.com/Dexmond-Technologies/dexmond-sdk",
     "source": "github",
     "subfolder": "packages/mcp-server"
   },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.dexmond.com/v1/mcp",
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Bearer dx_live_... API key from https://dexmond.com/dashboard.html#developer (optional for tools/list and dexmond_discover_modules)",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",

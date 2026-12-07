@@ -368,7 +368,7 @@ export class DexmondUnifiedClient {
       ...(params !== undefined ? { params } : {}),
     };
     const { res, json, text } = await fetchJsonWithTimeout(
-      `${this.baseUrl}/mcp`,
+      `${this.baseUrl}/v1/mcp`,
       { method: 'POST', headers, body: JSON.stringify(payload) },
       this.timeoutMs
     );
