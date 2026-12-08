@@ -1,0 +1,101 @@
+{
+  "name": "dexmond-security",
+  "displayName": "Dexmond Security Gate (DLP, RLS, CWE & MCP Audit)",
+  "description": "Zero-dependency VS Code & Cursor security scanner for leaked secrets (DLP), Supabase/PostgreSQL RLS SQL checks, 17-CWE static code review, and MCP 2025-06-18 tool-poisoning manifests.",
+  "version": "1.0.0",
+  "publisher": "dexmond-technologies",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0",
+    "node": ">=18.0.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "security",
+    "dlp",
+    "secrets",
+    "supabase",
+    "postgresql",
+    "rls",
+    "cwe",
+    "mcp",
+    "cursor",
+    "dexmond"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:dexmond.scanFile",
+    "onCommand:dexmond.scanWorkspace",
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "dexmond.scanFile",
+        "title": "Dexmond: Scan Active File"
+      },
+      {
+        "command": "dexmond.scanWorkspace",
+        "title": "Dexmond: Scan Workspace"
+      }
+    ],
+    "configuration": {
+      "title": "Dexmond Security Gate",
+      "properties": {
+        "dexmond.apiKey": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Dexmond `dx_live_...` API key from [dexmond.com/dashboard](https://dexmond.com/dashboard.html#developer). Falls back to `DEXMOND_API_KEY` env var, or public `demo_mode` (`/api/demo.php`) when unset."
+        },
+        "dexmond.apiBase": {
+          "type": "string",
+          "default": "https://dexmond.com",
+          "description": "Dexmond API base URL."
+        },
+        "dexmond.demoMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Force public demo_mode (/api/demo.php) even when an API key is configured."
+        },
+        "dexmond.scanOnSave": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically scan supported files on save and show inline diagnostics."
+        },
+        "dexmond.enableCweReview": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable 17-CWE static code security review (ai.security_review) on code files."
+        },
+        "dexmond.enableMcpAudit": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable MCP 2025-06-18 tool-poisoning and annotation audits (shield.mcp_audit) on MCP JSON manifests."
+        },
+        "dexmond.maxWorkspaceFiles": {
+          "type": "number",
+          "default": 25,
+          "minimum": 1,
+          "maximum": 100,
+          "description": "Maximum number of files scanned per workspace scan command."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "test": "node test.mjs"
+  },
+  "homepage": "https://dexmond.com/integrations.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk.git",
+    "directory": "packages/vscode-extension"
+  },
+  "bugs": {
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk/issues"
+  }
+}

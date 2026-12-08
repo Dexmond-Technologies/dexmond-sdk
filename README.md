@@ -26,6 +26,7 @@ Official zero-dependency developer packages for the **Dexmond Commercial API & U
 | **`@dexmond/mcp-server` (`v2.7.1`)** | [npm](https://www.npmjs.com/package/@dexmond/mcp-server) · [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond) | [`packages/mcp-server`](packages/mcp-server) | `npx -y @dexmond/mcp-server` (34 MCP `2025-06-18` annotated tools incl. Sentinel & Android ProLab edge bridges) |
 | **`dexmond-sdk` (`v3.6.2`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
 | **`dexmond-gate` Action (`v1.2.1`)** | [GitHub Marketplace](https://github.com/marketplace/actions/dexmond-security-gate) | [`actions/dexmond-gate`](actions/dexmond-gate) | `uses: Dexmond-Technologies/dexmond-gate-action@v1` |
+| **`dexmond-security` VS Code / Cursor Extension (`v1.0.0`)** | VS Code / Cursor | [`packages/vscode-extension`](packages/vscode-extension) | Inline `DiagnosticSeverity` squiggles for DLP secrets, Supabase/PostgreSQL RLS, 17-CWE review & MCP tool-poisoning (`demo_mode` or `DEXMOND_API_KEY`) |
 
 ## 10-Second Quickstarts
 
@@ -73,7 +74,7 @@ Invoke-RestMethod -Method Post -Uri "https://dexmond.com/api/demo.php" -ContentT
 
 ## Browse & Inspect MCP Tools Online (Glama & MCP Inspector)
 
-Before installing `@dexmond/mcp-server`, you can inspect all 28 tool schemas, prompts, and resources:
+Before installing `@dexmond/mcp-server`, you can inspect all 34 tool schemas, prompts, and resources:
 
 - Browse server metadata and quality checks on the [Glama MCP Server Directory](https://glama.ai/mcp/servers).
 - Test tools interactively using [MCP Inspector on Glama](https://glama.ai/mcp/inspector) or run locally with `npx @modelcontextprotocol/inspector npx -y @dexmond/mcp-server`.

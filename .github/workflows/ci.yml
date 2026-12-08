@@ -32,11 +32,16 @@ jobs:
           node scripts/test_middleware.mjs
           node scripts/test_adapters.mjs
 
-      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (28 tools, 4 prompts, 3 resources)
+      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (34 tools, 4 prompts, 3 resources)
         run: |
           node --check packages/mcp-server/index.mjs
           (cd packages/mcp-server && npm pack --dry-run)
           node scripts/test_mcp_stdio.mjs
+
+      - name: Verify VS Code / Cursor Extension (packages/vscode-extension)
+        run: |
+          node --check packages/vscode-extension/extension.js
+          node packages/vscode-extension/test.mjs
 
       - name: Verify actions/dexmond-gate
         working-directory: actions/dexmond-gate
