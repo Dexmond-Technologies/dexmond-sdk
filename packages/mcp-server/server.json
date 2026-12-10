@@ -1,9 +1,9 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.dexmond/dexmond-mcp",
   "title": "Dexmond MCP Server (34 Security, MCP Audit, Compliance, Malware & Edge Bridge Tools)",
   "description": "Zero-dependency MCP server: 34 EU-hosted DLP, prompt-guard, MCP audit, SQL, malware & edge tools.",
-  "version": "2.7.2",
+  "version": "2.7.3",
   "websiteUrl": "https://dexmond.com/integrations.html",
   "repository": {
     "url": "https://github.com/Dexmond-Technologies/dexmond-sdk",
@@ -52,15 +52,44 @@
           "isSecret": false
         }
       ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/dexmond-technologies/dexmond-mcp-server:2.7.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "DEXMOND_API_KEY",
+          "description": "Dexmond dx_live_... API key from https://dexmond.com/dashboard.html#developer (5,000 free welcome credits included)",
+          "isRequired": true,
+          "isSecret": true
+        },
+        {
+          "name": "DEXMOND_API_URL",
+          "description": "Optional commerce gateway override (default: https://dexmond.com/api/v1/commerce.php)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "DEXMOND_UNIFIED_API_URL",
+          "description": "Optional Unified API v1.4 gateway override (default: https://api.dexmond.com)",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
     }
   ],
   "_meta": {
-    "com.dexmond/metadata": {
-      "pricing": "https://dexmond.com/pricing.html",
-      "trustCenter": "https://dexmond.com/security-trust.html",
-      "license": "MIT",
-      "toolCount": 34,
-      "protocolVersion": "2025-06-18"
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "com.dexmond/metadata": {
+        "pricing": "https://dexmond.com/pricing.html",
+        "trustCenter": "https://dexmond.com/security-trust.html",
+        "license": "MIT",
+        "toolCount": 34,
+        "protocolVersion": "2025-06-18"
+      }
     }
   }
 }
