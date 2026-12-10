@@ -1,5 +1,7 @@
 # Dexmond MCP Server (`@dexmond/mcp-server`)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-dexmond-technologies-dexmond-sdk-e0777e5c/badge.svg)](https://www.tensorblock.co/mcp/servers/github-dexmond-technologies-dexmond-sdk-e0777e5c)
+
 [![npm version](https://img.shields.io/npm/v/@dexmond/mcp-server?label=%40dexmond%2Fmcp-server&color=00b8cc)](https://www.npmjs.com/package/@dexmond/mcp-server)
 [![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-com.dexmond%2Fdexmond--mcp-00f0ff)](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond)
 [![GHCR OCI Image](https://img.shields.io/badge/GHCR-dexmond--mcp--server-2496ed?logo=docker)](https://github.com/Dexmond-Technologies/dexmond-sdk/pkgs/container/dexmond-mcp-server)
