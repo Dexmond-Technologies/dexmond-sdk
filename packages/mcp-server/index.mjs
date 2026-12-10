@@ -735,8 +735,8 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (33 Tools)',
-    description: 'Live JSON catalog of all 33 EU-hosted security, AI firewall, SQL, GDPR/AI Act, malware, AUTODRONE safety, Sentinel DPI, SBOM/LOD, StealthDrive, Attack-Path Solver, Unified API v1.4 discovery, and local loopback bridge tools.',
+    name: 'Dexmond MCP Tool Catalog (34 Tools)',
+    description: 'Live JSON catalog of all 34 EU-hosted security, AI firewall, MCP audit, SQL, GDPR/AI Act, malware, AUTODRONE safety, Sentinel DPI, SBOM/LOD, StealthDrive, Attack-Path Solver, Unified API v1.4 discovery, and local loopback bridge tools.',
     mimeType: 'application/json',
   },
   {

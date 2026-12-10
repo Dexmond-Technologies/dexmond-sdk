@@ -1,0 +1,20 @@
+FROM node:22-alpine
+
+LABEL org.opencontainers.image.title="Dexmond MCP Server" \
+      org.opencontainers.image.description="Official zero-dependency Dexmond Technologies MCP Server (34 annotated EU-hosted security, compliance, malware, AUTODRONE safety & loopback edge bridge tools)" \
+      org.opencontainers.image.url="https://dexmond.com/integrations.html" \
+      org.opencontainers.image.source="https://github.com/Dexmond-Technologies/dexmond-sdk" \
+      org.opencontainers.image.vendor="Dexmond Technologies Ltd" \
+      org.opencontainers.image.version="2.7.1" \
+      org.opencontainers.image.licenses="MIT" \
+      io.modelcontextprotocol.server.name="com.dexmond/dexmond-mcp"
+
+WORKDIR /app
+
+COPY --chown=node:node package.json index.mjs LICENSE README.md server.json ./
+
+USER node
+
+ENV NODE_ENV=production
+
+ENTRYPOINT ["node", "/app/index.mjs"]
