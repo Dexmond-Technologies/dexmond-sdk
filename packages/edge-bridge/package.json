@@ -1,0 +1,39 @@
+{
+  "name": "@dexmond/edge-bridge",
+  "version": "1.0.0",
+  "description": "Hardened 127.0.0.1-only Loopback EdgeBridge daemon exposing strictly allowlisted local Sentinel firewall & Android ProLab hooks to authorized MCP/AI agents with zero public port exposure.",
+  "type": "module",
+  "bin": {
+    "dexmond-edge-bridge": "./bin/dexmond-edge-bridge.mjs"
+  },
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "bin/",
+    "lib/",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "keywords": [
+    "dexmond",
+    "edge-bridge",
+    "loopback",
+    "mcp",
+    "sentinel",
+    "android-prolab",
+    "security"
+  ],
+  "license": "MIT",
+  "homepage": "https://dexmond.com/rlsguard.html",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk.git",
+    "directory": "packages/edge-bridge"
+  }
+}

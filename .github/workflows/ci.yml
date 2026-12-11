@@ -54,6 +54,14 @@ jobs:
           node packages/mcp-audit/test_shadow.mjs
           node scripts/test_benchmark_mcp_registry.mjs
 
+      - name: Verify Hardened Loopback EdgeBridge Daemon (packages/edge-bridge)
+        run: |
+          node --check packages/edge-bridge/index.mjs
+          node --check packages/edge-bridge/lib/bridge.mjs
+          node --check packages/edge-bridge/bin/dexmond-edge-bridge.mjs
+          (cd packages/edge-bridge && npm pack --dry-run)
+          node packages/edge-bridge/test.mjs
+
       - name: Verify VS Code / Cursor Extension (packages/vscode-extension)
         run: |
           node --check packages/vscode-extension/extension.js
