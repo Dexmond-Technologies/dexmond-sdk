@@ -1,48 +1,52 @@
-# Dexmond Security Gate — VS Code & Cursor Extension
+# Dexmond Security Gate for VS Code, Cursor & Windsurf
 
-Zero-dependency VS Code & Cursor extension that surfaces inline security diagnostics (`DiagnosticSeverity` squiggles in the editor and Problems panel) powered by Dexmond's live EU-hosted security engines:
+**Stop AI coding agents from shipping open Supabase tables, leaked API keys, 17-CWE vulnerabilities, or poisoned MCP tool manifests.**
 
-1. **Shield DLP v2 (`shield.dlp_scan`)** — detects leaked API keys, cloud credentials, private keys, and tokens with exact character-range highlighting.
-2. **Agent SQL-Alpha v2 (`sqlalpha.audit`)** — catches missing Supabase/PostgreSQL `ENABLE ROW LEVEL SECURITY`, missing `FORCE ROW LEVEL SECURITY`, permissive `USING (true)` policies, and SQL injection patterns.
-3. **17-CWE Static Code Review (`ai.security_review`)** — flags `eval`/`exec`, SQLi, XSS, SSRF, hardcoded secrets, insecure crypto, and command injection with line-exact diagnostics.
-4. **MCP `2025-06-18` Tool-Poisoning Audit (`shield.mcp_audit`)** — scans MCP tool JSON manifests for hidden prompt injections, credential-exfiltration references, secret arguments in `inputSchema`, and missing MCP tool annotations.
+Zero runtime dependencies · Works out of the box in free `demo_mode` (no signup required) · EU-hosted processing by **Dexmond Technologies Ltd (Ireland, CRO 821095)**.
 
-## Zero-Signup Demo Mode & Full API Mode
+---
 
-- **Zero-signup `demo_mode` (default when no key is set):** Automatically calls `https://dexmond.com/api/demo.php` so you can try inline diagnostics immediately with zero signup.
-- **Full API mode:** Set `DEXMOND_API_KEY` in your environment or configure `dexmond.apiKey` in VS Code/Cursor Settings (`dx_live_...` from [dexmond.com/dashboard](https://dexmond.com/dashboard.html#developer) — includes **5,000 free welcome credits / €5.00 value**).
+## Key Features
 
-## Commands
+1. **1-Click Supabase & PostgreSQL RLS Quick Fixes (`RLSGuard`):**
+   - Flags `CREATE TABLE` migrations missing `ENABLE`/`FORCE ROW LEVEL SECURITY` and permissive `USING (true)` policies inline.
+   - Press `Ctrl+.` / `Cmd+.` on any Dexmond SQL diagnostic to insert the exact `ALTER TABLE ... ENABLE/FORCE ROW LEVEL SECURITY` + authenticated owner policy patch in one click.
+2. **62-Detector Secret & DLP Scanner:** Catches leaked AWS keys, Stripe keys, OpenAI/Anthropic tokens, private keys, JWTs, and EU IBANs/PII before `git push`.
+3. **17-CWE Static Code Security Review:** Highlights SSRF, SQLi, Path Traversal, `eval`/`exec`, `shell=True`, Pickle/YAML deserialization, and JWT bypasses in JS/TS/Python/PHP.
+4. **MCP `2025-06-18` Tool-Poisoning Auditor:** Automatically detects MCP `tools/list` JSON manifests and flags hidden prompt-injection instructions, BiDi Unicode smuggling, and missing tool annotations.
 
-| Command ID | Title | Description |
-|---|---|---|
-| `dexmond.scanFile` | **Dexmond: Scan Active File** | Scans the currently open editor file and displays inline squiggles. |
-| `dexmond.scanWorkspace` | **Dexmond: Scan Workspace** | Scans supported workspace files (skipping `node_modules`, `.git`, `dist`, `build`). |
+---
 
-## Settings
+## Quick Start (30 Seconds)
+
+1. Install **Dexmond Security Gate** from the VS Code Marketplace or OpenVSX (for Cursor & Windsurf).
+2. Open any `.sql`, `.js`, `.ts`, `.py`, `.php`, `.env`, or MCP `.json` file and run **`Dexmond: Scan Active File`** (or click the **Dexmond** shield icon in the status bar).
+3. Optional: enable **`dexmond.scanOnSave`** in Settings for automatic inline checks on every save.
+4. For higher limits & team workspaces, mint an API key at [dexmond.com/dashboard](https://dexmond.com/dashboard.html#developer) (5,000 free welcome credits included; flat team plans available) and set `dexmond.apiKey` or `DEXMOND_API_KEY`.
+
+---
+
+## Commands & Settings
+
+| Command | Action |
+|---|---|
+| `Dexmond: Scan Active File` | Runs DLP, SQL/RLS, 17-CWE, and MCP audit on the active editor |
+| `Dexmond: Scan Workspace` | Scans up to `dexmond.maxWorkspaceFiles` supported files in the workspace |
 
 | Setting | Default | Description |
 |---|---|---|
-| `dexmond.apiKey` | `""` | `dx_live_...` API key (falls back to `DEXMOND_API_KEY` env var, then public `demo_mode`). |
-| `dexmond.apiBase` | `"https://dexmond.com"` | Dexmond API base URL. |
-| `dexmond.demoMode` | `false` | Force public `demo_mode` even if an API key is configured. |
-| `dexmond.scanOnSave` | `false` | Automatically scan supported files on save. |
-| `dexmond.enableCweReview` | `true` | Enable 17-CWE static code security review on `.js/.ts/.py/.php` files. |
-| `dexmond.enableMcpAudit` | `true` | Enable MCP `2025-06-18` audit on MCP JSON tool manifests. |
-| `dexmond.maxWorkspaceFiles` | `25` | Cap number of files scanned per `dexmond.scanWorkspace` invocation. |
+| `dexmond.apiKey` | `""` | Optional `dx_live_...` key (uses `demo_mode` when blank) |
+| `dexmond.scanOnSave` | `false` | Scan supported files automatically on save |
+| `dexmond.enableCweReview` | `true` | Enable 17-CWE code review on source files |
+| `dexmond.enableMcpAudit` | `true` | Enable MCP tool-poisoning audit on MCP JSON manifests |
 
-## Local Development & Verification
+---
 
-```bash
-# Run zero-dependency unit tests (Node 18+)
-node test.mjs
+## Privacy & Security
 
-# Package as VSIX (optional, requires @vscode/vsce)
-npx @vscode/vsce package
-code --install-extension dexmond-security-1.0.0.vsix
-# Or for Cursor:
-cursor --install-extension dexmond-security-1.0.0.vsix
-```
+- Only the active file snippet being scanned is sent over HTTPS to EU-hosted `dexmond.com` stateless analyzers (in-memory processing, zero source persistence).
+- Zero third-party npm runtime dependencies.
+- Trust Center: https://dexmond.com/security-trust.html · Support: `support@dexmond.com`
 
 ## License
 

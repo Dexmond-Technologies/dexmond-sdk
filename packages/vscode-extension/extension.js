@@ -314,6 +314,56 @@ function readExtensionConfig(vscodeApi, env = process.env) {
   };
 }
 
+function buildRlsQuickFixPatch(sqlText, diagnostic) {
+  const code = String(diagnostic?.code || '').toUpperCase();
+  const message = String(diagnostic?.message || '');
+  const lines = String(sqlText || '').split('\n');
+  const lineIdx = Math.max(0, Math.min(Number(diagnostic?.range?.start?.line || 0), Math.max(0, lines.length - 1)));
+  const targetLine = lines[lineIdx] || '';
+
+  if (code.includes('PERMISSIVE') || code.includes('USING_TRUE') || /using\s*\(\s*true\s*\)/i.test(targetLine)) {
+    const replaced = targetLine
+      .replace(/USING\s*\(\s*true\s*\)/gi, 'USING (auth.uid() = user_id)')
+      .replace(/WITH\s+CHECK\s*\(\s*true\s*\)/gi, 'WITH CHECK (auth.uid() = user_id)');
+    if (replaced !== targetLine) {
+      return {
+        title: 'Dexmond RLSGuard: Replace permissive USING(true) with auth.uid() = user_id',
+        kind: 'replace_line',
+        line: lineIdx,
+        newText: replaced,
+      };
+    }
+  }
+
+  if (code.includes('RLS') || /row\s+level\s+security/i.test(message)) {
+    const tblMatch = targetLine.match(/CREATE\s+(?:UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z0-9_."]+)/i)
+      || message.match(/:\s*([a-zA-Z0-9_."]+)/);
+    const rawTbl = (tblMatch ? tblMatch[1] : 'public.your_table').replace(/"/g, '');
+    const qualified = rawTbl.includes('.') ? rawTbl : `public.${rawTbl}`;
+    const shortName = qualified.split('.').pop();
+    const snippet = [
+      '',
+      `-- Dexmond RLSGuard Auto-Fix for ${qualified}`,
+      `ALTER TABLE ${qualified} ENABLE ROW LEVEL SECURITY;`,
+      `ALTER TABLE ${qualified} FORCE ROW LEVEL SECURITY;`,
+      `CREATE POLICY "${shortName}_owner_isolation"`,
+      `  ON ${qualified}`,
+      `  FOR ALL`,
+      `  TO authenticated`,
+      `  USING (auth.uid() = user_id)`,
+      `  WITH CHECK (auth.uid() = user_id);`,
+      '',
+    ].join('\n');
+    return {
+      title: `Dexmond RLSGuard: Enable & Force RLS + owner policy on ${qualified}`,
+      kind: 'append_eof',
+      newText: snippet,
+    };
+  }
+
+  return null;
+}
+
 function createExtension(vscodeApi, options = {}) {
   const fetchImpl = options.fetchImpl || globalThis.fetch;
   const env = options.env || process.env;
@@ -437,6 +487,52 @@ function createExtension(vscodeApi, options = {}) {
       }
     });
 
+    if (typeof vscodeApi.languages.registerCodeActionsProvider === 'function') {
+      const rlsProvider = {
+        provideCodeActions(document, _range, actionContext) {
+          const actions = [];
+          const docText = typeof document?.getText === 'function' ? document.getText() : '';
+          const diags = Array.isArray(actionContext?.diagnostics) ? actionContext.diagnostics : [];
+          for (const diag of diags) {
+            if (diag.source !== 'Dexmond') continue;
+            const fix = buildRlsQuickFixPatch(docText, diag);
+            if (!fix) continue;
+            const action = new vscodeApi.CodeAction(
+              fix.title,
+              vscodeApi.CodeActionKind?.QuickFix || 'quickfix'
+            );
+            action.diagnostics = [diag];
+            action.isPreferred = true;
+            const edit = new vscodeApi.WorkspaceEdit();
+            if (fix.kind === 'replace_line') {
+              const lineLen = (docText.split('\n')[fix.line] || '').length;
+              edit.replace(
+                document.uri,
+                new vscodeApi.Range(
+                  new vscodeApi.Position(fix.line, 0),
+                  new vscodeApi.Position(fix.line, lineLen)
+                ),
+                fix.newText
+              );
+            } else {
+              const linesArr = docText.split('\n');
+              const lastLine = Math.max(0, linesArr.length - 1);
+              const lastCol = (linesArr[lastLine] || '').length;
+              edit.insert(document.uri, new vscodeApi.Position(lastLine, lastCol), fix.newText);
+            }
+            action.edit = edit;
+            actions.push(action);
+          }
+          return actions;
+        },
+      };
+      const codeActionsDisposable = vscodeApi.languages.registerCodeActionsProvider(
+        { language: 'sql' },
+        rlsProvider
+      );
+      context.subscriptions.push(codeActionsDisposable);
+    }
+
     context.subscriptions.push(diagnostics, scanFileCmd, scanWorkspaceCmd, onSaveListener);
     return { diagnostics, scanDocument, scanWorkspace };
   }
@@ -475,4 +571,5 @@ module.exports = {
   findSqlLine,
   findToolLine,
   extractMcpTools,
+  buildRlsQuickFixPatch,
 };

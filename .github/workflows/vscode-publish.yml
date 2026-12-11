@@ -1,0 +1,58 @@
+name: Build & Publish VS Code / OpenVSX Extension (.vsix)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'packages/vscode-extension/**'
+      - '.github/workflows/vscode-publish.yml'
+    tags:
+      - 'vscode-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '20'
+
+      - name: Run VS Code Extension Unit & Quick-Fix Tests
+        working-directory: packages/vscode-extension
+        run: |
+          node --check extension.js
+          node test.mjs
+
+      - name: Package .vsix with @vscode/vsce
+        working-directory: packages/vscode-extension
+        run: |
+          npx -y @vscode/vsce package --no-dependencies
+          ls -lh *.vsix
+
+      - name: Upload .vsix build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dexmond-security-vsix
+          path: packages/vscode-extension/*.vsix
+
+      - name: Publish to VS Code Marketplace (on vscode-v* tag when VSCE_PAT is set)
+        if: startsWith(github.ref, 'refs/tags/vscode-v') && env.VSCE_PAT != ''
+        working-directory: packages/vscode-extension
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx -y @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT"
+
+      - name: Publish to OpenVSX for Cursor & Windsurf (on vscode-v* tag when OVSX_PAT is set)
+        if: startsWith(github.ref, 'refs/tags/vscode-v') && env.OVSX_PAT != ''
+        working-directory: packages/vscode-extension
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx -y ovsx publish *.vsix -p "$OVSX_PAT"

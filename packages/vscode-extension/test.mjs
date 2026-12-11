@@ -285,4 +285,27 @@ function createMockFetch() {
   instance.deactivate();
 }
 
-console.log('VSCODE EXTENSION TESTS PASS: DLP, SQL RLS, 17-CWE, MCP audit, commands, on-save & auth routing verified.');
+// 4. RLSGuard 1-Click Quick-Fix Patch Tests (v1.1.0)
+{
+  const sql = 'CREATE TABLE public.orders (id uuid primary key);\nCREATE POLICY open_orders ON public.orders FOR SELECT USING (true);\n';
+  const rlsFix = ext.buildRlsQuickFixPatch(sql, {
+    code: 'DEXMOND_SQL_MISSING_RLS',
+    message: 'Missing RLS on table: public.orders',
+    range: { start: { line: 0, character: 0 } },
+  });
+  assert.ok(rlsFix && rlsFix.kind === 'append_eof');
+  assert.ok(rlsFix.newText.includes('ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;'));
+  assert.ok(rlsFix.newText.includes('ALTER TABLE public.orders FORCE ROW LEVEL SECURITY;'));
+
+  const policyFix = ext.buildRlsQuickFixPatch(sql, {
+    code: 'DEXMOND_SQL_PERMISSIVE_RLS_USING_TRUE',
+    message: 'Permissive USING(true) policy',
+    range: { start: { line: 1, character: 0 } },
+  });
+  assert.ok(policyFix && policyFix.kind === 'replace_line');
+  assert.equal(policyFix.line, 1);
+  assert.ok(policyFix.newText.includes('USING (auth.uid() = user_id)'));
+  assert.ok(!policyFix.newText.includes('USING (true)'));
+}
+
+console.log('VSCODE EXTENSION TESTS PASS: DLP, SQL RLS + Quick-Fix patches, 17-CWE, MCP audit, commands, on-save & auth routing verified.');

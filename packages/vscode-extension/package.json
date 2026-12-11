@@ -1,9 +1,15 @@
 {
   "name": "dexmond-security",
-  "displayName": "Dexmond Security Gate (DLP, RLS, CWE & MCP Audit)",
-  "description": "Zero-dependency VS Code & Cursor security scanner for leaked secrets (DLP), Supabase/PostgreSQL RLS SQL checks, 17-CWE static code review, and MCP 2025-06-18 tool-poisoning manifests.",
-  "version": "1.0.0",
+  "displayName": "Dexmond Security Gate (RLSGuard, DLP, CWE & MCP Audit)",
+  "description": "Zero-dependency VS Code, Cursor & Windsurf security scanner with 1-click Supabase/PostgreSQL RLS Quick Fixes, 62-detector DLP secrets, 17-CWE review, and MCP 2025-06-18 tool-poisoning audit.",
+  "version": "1.1.0",
   "publisher": "dexmond-technologies",
+  "icon": "icon.png",
+  "galleryBanner": {
+    "color": "#0A101C",
+    "theme": "dark"
+  },
+  "qna": "marketplace",
   "license": "MIT",
   "engines": {
     "vscode": "^1.85.0",
@@ -24,6 +30,7 @@
     "cwe",
     "mcp",
     "cursor",
+    "windsurf",
     "dexmond"
   ],
   "main": "./extension.js",
@@ -87,7 +94,8 @@
     }
   },
   "scripts": {
-    "test": "node test.mjs"
+    "test": "node test.mjs",
+    "package": "npx -y @vscode/vsce package --no-dependencies"
   },
   "homepage": "https://dexmond.com/integrations.html",
   "repository": {
