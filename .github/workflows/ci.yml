@@ -31,6 +31,7 @@ jobs:
           (cd packages/sdk && npm pack --dry-run)
           node scripts/test_middleware.mjs
           node scripts/test_adapters.mjs
+          node scripts/test_unified_proxy.mjs
 
       - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (34 tools, 4 prompts, 3 resources)
         run: |
@@ -74,10 +75,16 @@ jobs:
           node --check rls_autofix.mjs
           node test_rls_autofix.mjs
 
+      - name: Verify actions/mcp-audit-gate (Zero-Dependency MCP CI Gate, SARIF 2.1.0 & PR Upsert)
+        run: |
+          node --check actions/mcp-audit-gate/run.mjs
+          node actions/mcp-audit-gate/test.mjs
+
       - name: Build & Verify Python SDK, Middleware, LLM Adapters & Live CLI Smoke Test (dexmond-sdk)
         run: |
           python3 scripts/test_middleware.py
           python3 scripts/test_adapters.py
+          python3 scripts/test_unified_proxy.py
           cd packages/python-sdk
           python3 -m pip install --upgrade pip build twine
           python3 -m build

@@ -1,0 +1,65 @@
+name: 'Dexmond MCP Audit Gate'
+description: 'Zero-dependency CI security gate for MCP configs, Shadow-MCP discovery, rug-pull mcp-lock.json verification & SARIF 2.1.0.'
+author: 'Dexmond Technologies Ltd'
+branding:
+  icon: 'shield'
+  color: 'blue'
+inputs:
+  scan_dir:
+    description: 'Workspace-relative directory to scan recursively for MCP configs (refuses symlinks)'
+    required: false
+    default: '.'
+  allowlist:
+    description: 'Optional workspace-relative path to organization MCP allowlist JSON (flags Shadow-MCP servers)'
+    required: false
+    default: ''
+  lockfile:
+    description: 'Optional workspace-relative path to mcp-lock.json to verify against rug-pull / schema drift (fails exit 2 on drift)'
+    required: false
+    default: ''
+  tools_files:
+    description: 'Optional comma-separated workspace-relative paths to MCP tools/list JSON exports to audit'
+    required: false
+    default: ''
+  fail_on:
+    description: 'Fail workflow at severity >= critical|high|medium|low|none (default: high)'
+    required: false
+    default: 'high'
+  sarif_output:
+    description: 'Workspace-relative output path for SARIF 2.1.0 report (upload with github/codeql-action/upload-sarif@v3)'
+    required: false
+    default: 'dexmond-mcp-audit.sarif'
+  github_token:
+    description: 'Optional GITHUB_TOKEN to post or update an idempotent PR security summary comment on pull_request events'
+    required: false
+    default: ''
+outputs:
+  trust_score:
+    description: 'Computed MCP security trust score (0-100)'
+    value: ${{ steps.mcp_audit.outputs.trust_score }}
+  grade:
+    description: 'Computed MCP security grade (A-F)'
+    value: ${{ steps.mcp_audit.outputs.grade }}
+  findings_count:
+    description: 'Total security findings detected'
+    value: ${{ steps.mcp_audit.outputs.findings_count }}
+  rug_pull_detected:
+    description: 'true if mcp-lock.json detected tool/server rug-pull drift, else false'
+    value: ${{ steps.mcp_audit.outputs.rug_pull_detected }}
+  sarif_file:
+    description: 'Path to generated SARIF 2.1.0 report'
+    value: ${{ steps.mcp_audit.outputs.sarif_file }}
+runs:
+  using: 'composite'
+  steps:
+    - id: mcp_audit
+      shell: bash
+      env:
+        MCP_AUDIT_SCAN_DIR: ${{ inputs.scan_dir }}
+        MCP_AUDIT_ALLOWLIST: ${{ inputs.allowlist }}
+        MCP_AUDIT_LOCKFILE: ${{ inputs.lockfile }}
+        MCP_AUDIT_TOOLS_FILES: ${{ inputs.tools_files }}
+        MCP_AUDIT_FAIL_ON: ${{ inputs.fail_on }}
+        MCP_AUDIT_SARIF_OUTPUT: ${{ inputs.sarif_output }}
+        MCP_AUDIT_GITHUB_TOKEN: ${{ inputs.github_token }}
+      run: node "${{ github.action_path }}/run.mjs"

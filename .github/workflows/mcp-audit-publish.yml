@@ -38,8 +38,13 @@ jobs:
           node --check lib/analyzer.mjs
           node --check lib/lockfile.mjs
           node --check lib/discover.mjs
+          node --check lib/gateway.mjs
+          node --check lib/shadowScan.mjs
           node --check bin/dexmond-mcp-audit.mjs
+          node --check bin/dexmond-mcp-gateway.mjs
           node test.mjs
+          node test_gateway.mjs
+          node test_shadow.mjs
           npm pack --dry-run
 
       - name: Publish dexmond-mcp-audit to npm

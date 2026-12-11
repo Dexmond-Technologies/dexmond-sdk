@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+/**
+ * Dexmond MCP Audit Gate — Zero-Dependency GitHub Action Runner
+ *
+ * Security invariants:
+ *   - Pure Node.js ESM import of packages/mcp-audit (zero shell execution, zero external npm deps).
+ *   - Strict workspace path confinement + symlink refusal on all inputs & SARIF output.
+ *   - Safe Markdown escaping on all untrusted tool/server/file strings in Job Summary & PR comments.
+ *   - Strict HTTPS + owner/repo validation on GitHub API PR comment upsert (never echoes tokens).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  SEVERITY_ORDER,
+  auditToolDefinitions,
+  computeTrustScore,
+  buildSarifReport,
+} from '../../packages/mcp-audit/lib/analyzer.mjs';
+import {
+  buildLockfile,
+  readLockfile,
+  verifyAgainstLockfile,
+} from '../../packages/mcp-audit/lib/lockfile.mjs';
+import { loadJsonFile } from '../../packages/mcp-audit/lib/discover.mjs';
+import { runShadowMcpAudit } from '../../packages/mcp-audit/lib/shadowScan.mjs';
+
+export const ACTION_VERSION = '1.1.0';
+export const PR_COMMENT_MARKER = '<!-- dexmond-mcp-audit-gate -->';
+
+const SAFE_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+/**
+ * Resolve a user-supplied relative path strictly inside workspaceRoot and refuse symlinks.
+ */
+export function resolveConfinedPath(workspaceRoot, rawPath, { mustExist = false, allowDirectory = false } = {}) {
+  const rootReal = fs.realpathSync(workspaceRoot);
+  const cleaned = String(rawPath || '').trim();
+  if (!cleaned) {
+    throw new Error('Path must be non-empty');
+  }
+  if (cleaned.includes('\0')) {
+    throw new Error('Null byte rejected in path');
+  }
+  if (path.isAbsolute(cleaned)) {
+    throw new Error(`Absolute paths are not permitted outside workspace confinement: ${cleaned}`);
+  }
+
+  const candidate = path.resolve(rootReal, cleaned);
+  const rel = path.relative(rootReal, candidate);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error(`Path traversal outside workspace refused: ${cleaned}`);
+  }
+
+  // Walk existing path segments to ensure none is a symlink escaping rootReal
+  const segments = rel ? rel.split(path.sep) : [];
+  let cursor = rootReal;
+  for (const seg of segments) {
+    cursor = path.join(cursor, seg);
+    if (fs.existsSync(cursor)) {
+      const st = fs.lstatSync(cursor);
+      if (st.isSymbolicLink()) {
+        throw new Error(`Symlink rejected for security: ${cleaned}`);
+      }
+    } else {
+      break;
+    }
+  }
+
+  if (mustExist) {
+    if (!fs.existsSync(candidate)) {
+      throw new Error(`Required path does not exist: ${cleaned}`);
+    }
+    const st = fs.lstatSync(candidate);
+    if (!allowDirectory && st.isDirectory()) {
+      throw new Error(`Expected file but found directory: ${cleaned}`);
+    }
+  }
+
+  return candidate;
+}
+
+/**
+ * Neutralize Markdown & HTML injection in untrusted tool descriptions, file paths, or rule messages.
+ */
+export function escapeMarkdownCell(value, maxLen = 240) {
+  const str = String(value == null ? '' : value)
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\\`*_{}[\]()#+\-.!|<>]/g, (ch) => `\\${ch}`)
+    .trim();
+  return str.length > maxLen ? `${str.slice(0, maxLen - 1)}…` : str;
+}
+
+export function renderMarkdownSummary(report) {
+  const statusIcon = report.rugPullDetected
+    ? '🚨 RUG-PULL / LOCKFILE DRIFT DETECTED'
+    : report.failed
+      ? '❌ FAILED'
+      : '✅ PASSED';
+
+  const lines = [
+    PR_COMMENT_MARKER,
+    `## Dexmond MCP Audit Gate — ${statusIcon}`,
+    '',
+    `| Metric | Value |`,
+    `|---|---|`,
+    `| **Trust Score** | **${Number(report.trustScore)}/100 (Grade ${escapeMarkdownCell(report.grade, 4)})** |`,
+    `| **Servers Audited** | ${Number(report.serversAudited)} |`,
+    `| **Tools Audited** | ${Number(report.toolsAudited)} |`,
+    `| **Findings** | ${Number(report.findingsCount)} (threshold: \`${escapeMarkdownCell(report.failOn, 16)}\`) |`,
+    `| **Rug-Pull Lockfile** | ${report.lockStatus ? (report.lockStatus.ok ? 'Verified (0 drift)' : `FAILED (${Number(report.lockStatus.driftCount)} drift)`) : 'Not configured'} |`,
+    '',
+  ];
+
+  if (report.findings.length === 0) {
+    lines.push('No MCP security vulnerabilities, Shadow-MCP violations, or rug-pull drifts detected.');
+  } else {
+    lines.push('| Severity | Rule | Location | Message |');
+    lines.push('|---|---|---|---|');
+    for (const f of report.findings.slice(0, 40)) {
+      const loc = [f.source, f.server, f.tool].filter(Boolean).join(' / ');
+      lines.push(
+        `| **${escapeMarkdownCell(String(f.severity || 'low').toUpperCase(), 16)}** | \`${escapeMarkdownCell(f.ruleId, 48)}\` | ${escapeMarkdownCell(loc, 96)} | ${escapeMarkdownCell(f.message, 180)} |`
+      );
+    }
+    if (report.findings.length > 40) {
+      lines.push('', `_…and ${report.findings.length - 40} additional finding(s). Inspect the uploaded SARIF 2.1.0 artifact for the full list._`);
+    }
+  }
+
+  lines.push('', `_Generated by \`dexmond-mcp-audit\` v${ACTION_VERSION} (zero-dependency local static scan, zero secret values emitted)._`);
+  return lines.join('\n') + '\n';
+}
+
+export function writeGithubOutputs(outputFile, outputs) {
+  if (!outputFile) return;
+  const lines = [];
+  for (const [k, v] of Object.entries(outputs)) {
+    const cleanVal = String(v == null ? '' : v).replace(/[\r\n]/g, '');
+    lines.push(`${k}=${cleanVal}`);
+  }
+  fs.appendFileSync(outputFile, lines.join('\n') + '\n', 'utf8');
+}
+
+export async function upsertPrComment({
+  token,
+  repository,
+  prNumber,
+  body,
+  apiBaseUrl = 'https://api.github.com',
+  fetchImpl = fetch,
+}) {
+  if (!token || !repository || !prNumber) return { posted: false, reason: 'missing_pr_context' };
+  if (!SAFE_REPO_RE.test(repository)) {
+    throw new Error(`Invalid GITHUB_REPOSITORY format: ${repository}`);
+  }
+  const num = Number(prNumber);
+  if (!Number.isInteger(num) || num <= 0) {
+    throw new Error(`Invalid pull request number: ${prNumber}`);
+  }
+  const base = String(apiBaseUrl || 'https://api.github.com').replace(/\/+$/, '');
+  const parsedUrl = new URL(base);
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.hostname !== '127.0.0.1') {
+    throw new Error(`Refusing non-HTTPS GitHub API URL: ${base}`);
+  }
+
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'Content-Type': 'application/json',
+    'User-Agent': `dexmond-mcp-audit-gate/${ACTION_VERSION}`,
+  };
+
+  const listUrl = `${base}/repos/${repository}/issues/${num}/comments?per_page=100`;
+  const listRes = await fetchImpl(listUrl, { method: 'GET', headers });
+  if (!listRes.ok) {
+    return { posted: false, reason: `list_http_${listRes.status}` };
+  }
+  const existing = await listRes.json();
+  const prev = Array.isArray(existing)
+    ? existing.find((c) => typeof c?.body === 'string' && c.body.includes(PR_COMMENT_MARKER))
+    : null;
+
+  if (prev && Number.isInteger(prev.id)) {
+    const patchRes = await fetchImpl(`${base}/repos/${repository}/issues/comments/${prev.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ body }),
+    });
+    return { posted: patchRes.ok, action: 'updated', commentId: prev.id, status: patchRes.status };
+  }
+
+  const postRes = await fetchImpl(`${base}/repos/${repository}/issues/${num}/comments`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ body }),
+  });
+  return { posted: postRes.ok, action: 'created', status: postRes.status };
+}
+
+export function extractPrNumberFromEvent(eventPath) {
+  if (!eventPath || !fs.existsSync(eventPath)) return null;
+  try {
+    const ev = JSON.parse(fs.readFileSync(eventPath, 'utf8'));
+    const num = ev?.pull_request?.number ?? ev?.number;
+    return Number.isInteger(num) && num > 0 ? num : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function runMcpAuditGate({
+  workspaceRoot = process.cwd(),
+  scanDir = '.',
+  allowlist = '',
+  lockfile = '',
+  toolsFiles = '',
+  failOn = 'high',
+  sarifOutput = 'dexmond-mcp-audit.sarif',
+  githubToken = '',
+  githubRepository = '',
+  githubEventPath = '',
+  githubStepSummary = '',
+  githubOutput = '',
+  githubApiUrl = 'https://api.github.com',
+  fetchImpl = fetch,
+} = {}) {
+  const confinedScanDir = resolveConfinedPath(workspaceRoot, scanDir || '.', { mustExist: true, allowDirectory: true });
+  const confinedAllowlist = allowlist
+    ? resolveConfinedPath(workspaceRoot, allowlist, { mustExist: true, allowDirectory: false })
+    : null;
+  const confinedLockfile = lockfile
+    ? resolveConfinedPath(workspaceRoot, lockfile, { mustExist: true, allowDirectory: false })
+    : null;
+  const confinedSarif = sarifOutput
+    ? resolveConfinedPath(workspaceRoot, sarifOutput, { mustExist: false, allowDirectory: false })
+    : null;
+
+  const findings = [];
+  const serversMap = {};
+  const toolsByServer = {};
+
+  const shadow = runShadowMcpAudit(confinedScanDir, { allowlistPath: confinedAllowlist });
+  findings.push(...shadow.findings);
+  for (const [k, v] of Object.entries(shadow.serversMap)) {
+    serversMap[k] = v;
+  }
+
+  const rawToolsList = String(toolsFiles || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  for (const tf of rawToolsList) {
+    const confinedTf = resolveConfinedPath(workspaceRoot, tf, { mustExist: true, allowDirectory: false });
+    const parsed = loadJsonFile(confinedTf);
+    const tools = Array.isArray(parsed)
+      ? parsed
+      : (Array.isArray(parsed?.tools) ? parsed.tools : (Array.isArray(parsed?.result?.tools) ? parsed.result.tools : []));
+    const serverName = parsed?.serverName || path.basename(confinedTf, path.extname(confinedTf));
+    if (!serversMap[serverName]) {
+      serversMap[serverName] = { source: tf, command: '', args: [], url: '', envKeys: [], headerKeys: [] };
+    }
+    toolsByServer[serverName] = tools;
+    findings.push(...auditToolDefinitions(tools, { source: tf, serverName }));
+  }
+
+  const currentLock = buildLockfile(serversMap, toolsByServer);
+  let lockStatus = null;
+  let rugPullDetected = false;
+  if (confinedLockfile) {
+    const expectedLock = readLockfile(confinedLockfile);
+    const drifts = verifyAgainstLockfile(expectedLock, currentLock, lockfile);
+    findings.push(...drifts);
+    rugPullDetected = drifts.length > 0;
+    lockStatus = {
+      path: lockfile,
+      ok: drifts.length === 0,
+      driftCount: drifts.length,
+    };
+  }
+
+  const { score, grade } = computeTrustScore(findings);
+  const normalizedFailOn = String(failOn || 'high').toLowerCase();
+  const threshold = normalizedFailOn === 'none' ? 99 : (SEVERITY_ORDER[normalizedFailOn] ?? SEVERITY_ORDER.high);
+  const severityFailed = findings.some((f) => (SEVERITY_ORDER[f.severity] ?? 0) >= threshold);
+  const failed = rugPullDetected || severityFailed;
+  const exitCode = rugPullDetected ? 2 : (severityFailed ? 1 : 0);
+
+  if (confinedSarif) {
+    fs.mkdirSync(path.dirname(confinedSarif), { recursive: true });
+    const sarif = buildSarifReport(findings, ACTION_VERSION);
+    fs.writeFileSync(confinedSarif, JSON.stringify(sarif, null, 2) + '\n', 'utf8');
+  }
+
+  const report = {
+    tool: 'dexmond-mcp-audit-gate',
+    version: ACTION_VERSION,
+    serversAudited: Object.keys(serversMap).length,
+    toolsAudited: Object.values(toolsByServer).reduce((sum, arr) => sum + arr.length, 0),
+    trustScore: score,
+    grade,
+    findingsCount: findings.length,
+    failOn: normalizedFailOn,
+    rugPullDetected,
+    failed,
+    exitCode,
+    sarifFile: confinedSarif ? path.relative(fs.realpathSync(workspaceRoot), confinedSarif) : '',
+    lockStatus,
+    findings,
+  };
+
+  const markdown = renderMarkdownSummary(report);
+
+  if (githubStepSummary) {
+    fs.appendFileSync(githubStepSummary, markdown + '\n', 'utf8');
+  }
+
+  writeGithubOutputs(githubOutput, {
+    trust_score: report.trustScore,
+    grade: report.grade,
+    findings_count: report.findingsCount,
+    rug_pull_detected: String(report.rugPullDetected),
+    sarif_file: report.sarifFile,
+  });
+
+  let prComment = { posted: false, reason: 'not_pr' };
+  const prNumber = extractPrNumberFromEvent(githubEventPath);
+  if (githubToken && githubRepository && prNumber) {
+    prComment = await upsertPrComment({
+      token: githubToken,
+      repository: githubRepository,
+      prNumber,
+      body: markdown,
+      apiBaseUrl: githubApiUrl,
+      fetchImpl,
+    });
+  }
+
+  return { report, markdown, prComment };
+}
+
+async function main() {
+  const { report, prComment } = await runMcpAuditGate({
+    workspaceRoot: process.env.GITHUB_WORKSPACE || process.cwd(),
+    scanDir: process.env.MCP_AUDIT_SCAN_DIR || '.',
+    allowlist: process.env.MCP_AUDIT_ALLOWLIST || '',
+    lockfile: process.env.MCP_AUDIT_LOCKFILE || '',
+    toolsFiles: process.env.MCP_AUDIT_TOOLS_FILES || '',
+    failOn: process.env.MCP_AUDIT_FAIL_ON || 'high',
+    sarifOutput: process.env.MCP_AUDIT_SARIF_OUTPUT || 'dexmond-mcp-audit.sarif',
+    githubToken: process.env.MCP_AUDIT_GITHUB_TOKEN || '',
+    githubRepository: process.env.GITHUB_REPOSITORY || '',
+    githubEventPath: process.env.GITHUB_EVENT_PATH || '',
+    githubStepSummary: process.env.GITHUB_STEP_SUMMARY || '',
+    githubOutput: process.env.GITHUB_OUTPUT || '',
+    githubApiUrl: process.env.GITHUB_API_URL || 'https://api.github.com',
+  });
+
+  console.log(
+    `Dexmond MCP Audit Gate v${ACTION_VERSION}: score=${report.trustScore}/100 (Grade ${report.grade}), servers=${report.serversAudited}, tools=${report.toolsAudited}, findings=${report.findingsCount}, rugPull=${report.rugPullDetected}, prComment=${prComment.action || prComment.reason}`
+  );
+  process.exit(report.exitCode);
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (isMain) {
+  main().catch((err) => {
+    console.error(`Dexmond MCP Audit Gate error: ${err.message}`);
+    process.exit(1);
+  });
+}

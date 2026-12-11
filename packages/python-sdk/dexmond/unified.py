@@ -258,10 +258,21 @@ class DexmondUnifiedClient:
         block_secrets: bool = False,
         dry_run: bool = False,
         sign_receipt: bool = False,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
     ) -> Dict[str, Any]:
+        clean_provider = (provider or "").strip().lower()
+        if clean_provider not in ("openai", "anthropic", "gemini"):
+            raise ValueError(f"Unsupported EU PII proxy provider: {clean_provider}. Allowed: openai, anthropic, gemini.")
+        clean_model = (model or "").strip()
+        if not clean_model or len(clean_model) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in clean_model):
+            raise ValueError("Invalid model identifier for EU PII proxy (must be 1-128 printable characters).")
+        if not isinstance(messages, list) or len(messages) == 0:
+            raise ValueError("EU PII proxy requires a non-empty messages list.")
+
         body: Dict[str, Any] = {
-            "provider": provider,
-            "model": model,
+            "provider": clean_provider,
+            "model": clean_model,
             "messages": messages,
             "restore_pii": restore_pii,
             "block_secrets": block_secrets,
@@ -269,8 +280,118 @@ class DexmondUnifiedClient:
         }
         if sign_receipt:
             body["sign_receipt"] = True
-        extra = {"X-Upstream-Api-Key": upstream_api_key} if upstream_api_key else None
+        if max_tokens is not None:
+            body["max_tokens"] = max_tokens
+        if temperature is not None:
+            body["temperature"] = temperature
+
+        extra: Optional[Dict[str, str]] = None
+        if upstream_api_key and not dry_run:
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in upstream_api_key):
+                raise ValueError("Invalid X-Upstream-Api-Key header value (control characters rejected).")
+            extra = {"X-Upstream-Api-Key": upstream_api_key}
         return self._request("POST", f"{self.base_url}/v1/proxy/chat/completions", body=body, extra_headers=extra)
+
+    def proxy_openai(
+        self,
+        *,
+        messages: List[Dict[str, Any]],
+        model: str = "gpt-4o-mini",
+        upstream_api_key: Optional[str] = None,
+        restore_pii: bool = True,
+        block_secrets: bool = True,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        key = upstream_api_key if upstream_api_key is not None else os.environ.get("OPENAI_API_KEY")
+        return self.proxy_chat_completions(
+            provider="openai",
+            model=model,
+            messages=messages,
+            upstream_api_key=key,
+            restore_pii=restore_pii,
+            block_secrets=block_secrets,
+            dry_run=dry_run,
+            sign_receipt=sign_receipt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+
+    def proxy_anthropic(
+        self,
+        *,
+        messages: List[Dict[str, Any]],
+        model: str = "claude-3-5-sonnet-latest",
+        upstream_api_key: Optional[str] = None,
+        restore_pii: bool = True,
+        block_secrets: bool = True,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        key = upstream_api_key if upstream_api_key is not None else os.environ.get("ANTHROPIC_API_KEY")
+        return self.proxy_chat_completions(
+            provider="anthropic",
+            model=model,
+            messages=messages,
+            upstream_api_key=key,
+            restore_pii=restore_pii,
+            block_secrets=block_secrets,
+            dry_run=dry_run,
+            sign_receipt=sign_receipt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+
+    def proxy_gemini(
+        self,
+        *,
+        messages: List[Dict[str, Any]],
+        model: str = "gemini-2.5-flash",
+        upstream_api_key: Optional[str] = None,
+        restore_pii: bool = True,
+        block_secrets: bool = True,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        key = upstream_api_key if upstream_api_key is not None else os.environ.get("GEMINI_API_KEY")
+        return self.proxy_chat_completions(
+            provider="gemini",
+            model=model,
+            messages=messages,
+            upstream_api_key=key,
+            restore_pii=restore_pii,
+            block_secrets=block_secrets,
+            dry_run=dry_run,
+            sign_receipt=sign_receipt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+        )
+
+    def preview_pii_redaction(
+        self,
+        *,
+        messages: List[Dict[str, Any]],
+        provider: str = "openai",
+        model: str = "gpt-4o-mini",
+        block_secrets: bool = True,
+        sign_receipt: bool = False,
+    ) -> Dict[str, Any]:
+        return self.proxy_chat_completions(
+            provider=provider,
+            model=model,
+            messages=messages,
+            upstream_api_key=None,
+            restore_pii=True,
+            block_secrets=block_secrets,
+            dry_run=True,
+            sign_receipt=sign_receipt,
+        )
 
     def remediate_iac(
         self,

@@ -284,14 +284,43 @@ export class DexmondUnifiedClient {
     maxTokens,
     temperature,
   }) {
+    const cleanProvider = String(provider || '').toLowerCase();
+    if (!['openai', 'anthropic', 'gemini'].includes(cleanProvider)) {
+      throw new DexmondError(`Unsupported EU PII proxy provider: ${cleanProvider}. Allowed: openai, anthropic, gemini.`, {
+        status: 400,
+        code: 'INVALID_PROVIDER',
+      });
+    }
+    const cleanModel = String(model || '').trim();
+    if (!cleanModel || /[\r\n\x00-\x1f\x7f]/.test(cleanModel) || cleanModel.length > 128) {
+      throw new DexmondError('Invalid model identifier for EU PII proxy (must be 1-128 printable characters).', {
+        status: 400,
+        code: 'INVALID_MODEL',
+      });
+    }
+    if (!Array.isArray(messages) || messages.length === 0) {
+      throw new DexmondError('EU PII proxy requires a non-empty messages array.', {
+        status: 400,
+        code: 'INVALID_MESSAGES',
+      });
+    }
     const headers = {};
-    if (upstreamApiKey) headers['X-Upstream-Api-Key'] = upstreamApiKey;
+    if (upstreamApiKey && !dryRun) {
+      const cleanKey = String(upstreamApiKey);
+      if (/[\r\n\x00-\x1f\x7f]/.test(cleanKey)) {
+        throw new DexmondError('Invalid X-Upstream-Api-Key header value (control characters rejected).', {
+          status: 400,
+          code: 'INVALID_UPSTREAM_KEY',
+        });
+      }
+      headers['X-Upstream-Api-Key'] = cleanKey;
+    }
     return this._fetchJson(`${this.baseUrl}/v1/proxy/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        provider,
-        model,
+        provider: cleanProvider,
+        model: cleanModel,
         messages,
         restore_pii: restorePii,
         block_secrets: blockSecrets,
@@ -300,6 +329,100 @@ export class DexmondUnifiedClient {
         ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
       }),
+    });
+  }
+
+  async proxyOpenAI({
+    model = 'gpt-4o-mini',
+    messages,
+    upstreamApiKey = (typeof process !== 'undefined' ? process.env.OPENAI_API_KEY || '' : ''),
+    restorePii = true,
+    blockSecrets = true,
+    dryRun = false,
+    signReceipt = false,
+    maxTokens,
+    temperature,
+  }) {
+    return this.proxyChatCompletions({
+      provider: 'openai',
+      model,
+      messages,
+      upstreamApiKey,
+      restorePii,
+      blockSecrets,
+      dryRun,
+      signReceipt,
+      maxTokens,
+      temperature,
+    });
+  }
+
+  async proxyAnthropic({
+    model = 'claude-3-5-sonnet-latest',
+    messages,
+    upstreamApiKey = (typeof process !== 'undefined' ? process.env.ANTHROPIC_API_KEY || '' : ''),
+    restorePii = true,
+    blockSecrets = true,
+    dryRun = false,
+    signReceipt = false,
+    maxTokens,
+    temperature,
+  }) {
+    return this.proxyChatCompletions({
+      provider: 'anthropic',
+      model,
+      messages,
+      upstreamApiKey,
+      restorePii,
+      blockSecrets,
+      dryRun,
+      signReceipt,
+      maxTokens,
+      temperature,
+    });
+  }
+
+  async proxyGemini({
+    model = 'gemini-2.5-flash',
+    messages,
+    upstreamApiKey = (typeof process !== 'undefined' ? process.env.GEMINI_API_KEY || '' : ''),
+    restorePii = true,
+    blockSecrets = true,
+    dryRun = false,
+    signReceipt = false,
+    maxTokens,
+    temperature,
+  }) {
+    return this.proxyChatCompletions({
+      provider: 'gemini',
+      model,
+      messages,
+      upstreamApiKey,
+      restorePii,
+      blockSecrets,
+      dryRun,
+      signReceipt,
+      maxTokens,
+      temperature,
+    });
+  }
+
+  async previewPiiRedaction({
+    messages,
+    provider = 'openai',
+    model = 'gpt-4o-mini',
+    blockSecrets = true,
+    signReceipt = false,
+  }) {
+    return this.proxyChatCompletions({
+      provider,
+      model,
+      messages,
+      upstreamApiKey: '',
+      restorePii: true,
+      blockSecrets,
+      dryRun: true,
+      signReceipt,
     });
   }
 
