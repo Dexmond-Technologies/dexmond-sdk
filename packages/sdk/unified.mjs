@@ -238,6 +238,79 @@ export class DexmondUnifiedClient {
     return this._fetchJson(`${this.baseUrl}/v1/billing/usage`, { method: 'GET' });
   }
 
+  async x402Catalog() {
+    return this._publicGet('/v1/x402/catalog');
+  }
+
+  async createMcpScorecard({ serverName, version, tools, signReceipt = false }) {
+    const endpoint = `${this.baseUrl}/v1/mcp/scorecard`;
+    const { res, json, text } = await fetchJsonWithTimeout(
+      endpoint,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          server_name: serverName,
+          ...(version ? { version } : {}),
+          tools,
+          ...(signReceipt ? { sign_receipt: true } : {}),
+        }),
+      },
+      this.timeoutMs
+    );
+    if (!res.ok) {
+      throw new DexmondError(json?.message || json?.error || `MCP scorecard HTTP ${res.status}`, {
+        status: res.status,
+        code: json?.error || `http_${res.status}`,
+        payload: json || text,
+      });
+    }
+    return json;
+  }
+
+  async getMcpScorecard(token) {
+    return this._publicGet(`/v1/mcp/scorecard?token=${encodeURIComponent(token)}`);
+  }
+
+  async proxyChatCompletions({
+    provider = 'openai',
+    model,
+    messages,
+    upstreamApiKey = '',
+    restorePii = true,
+    blockSecrets = false,
+    dryRun = false,
+    signReceipt = false,
+    maxTokens,
+    temperature,
+  }) {
+    const headers = {};
+    if (upstreamApiKey) headers['X-Upstream-Api-Key'] = upstreamApiKey;
+    return this._fetchJson(`${this.baseUrl}/v1/proxy/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        provider,
+        model,
+        messages,
+        restore_pii: restorePii,
+        block_secrets: blockSecrets,
+        dry_run: dryRun,
+        ...(signReceipt ? { sign_receipt: true } : {}),
+        ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
+        ...(temperature !== undefined ? { temperature } : {}),
+      }),
+    });
+  }
+
+  async remediateIac({ terraformHcl, kubernetesYaml, maxBudget, signReceipt = false } = {}) {
+    const params = {};
+    if (terraformHcl) params.terraform_hcl = terraformHcl;
+    if (kubernetesYaml) params.kubernetes_yaml = kubernetesYaml;
+    if (maxBudget !== undefined) params.max_budget = maxBudget;
+    return this.execute('E-04', params, { signReceipt });
+  }
+
   async execute(serviceId, params = {}, opts = {}) {
     const idemKey = opts.idempotencyKey || ('dxu-' + crypto.randomBytes(12).toString('hex'));
     const payload = {

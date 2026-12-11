@@ -216,6 +216,79 @@ class DexmondUnifiedClient:
     def usage(self) -> Dict[str, Any]:
         return self._request("GET", f"{self.base_url}/v1/billing/usage")
 
+    def x402_catalog(self) -> Dict[str, Any]:
+        return _http_get_json(f"{self.base_url}/v1/x402/catalog", timeout=self.timeout)
+
+    def create_mcp_scorecard(
+        self,
+        *,
+        server_name: str,
+        tools: List[Dict[str, Any]],
+        version: Optional[str] = None,
+        sign_receipt: bool = False,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {"server_name": server_name, "tools": tools}
+        if version:
+            body["version"] = version
+        if sign_receipt:
+            body["sign_receipt"] = True
+        req = urllib.request.Request(
+            f"{self.base_url}/v1/mcp/scorecard",
+            data=json.dumps(body).encode("utf-8"),
+            headers={"Content-Type": "application/json", "Accept": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def get_mcp_scorecard(self, token: str) -> Dict[str, Any]:
+        return _http_get_json(
+            f"{self.base_url}/v1/mcp/scorecard?token={urllib.parse.quote(token)}",
+            timeout=self.timeout,
+        )
+
+    def proxy_chat_completions(
+        self,
+        *,
+        model: str,
+        messages: List[Dict[str, Any]],
+        provider: str = "openai",
+        upstream_api_key: Optional[str] = None,
+        restore_pii: bool = True,
+        block_secrets: bool = False,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "provider": provider,
+            "model": model,
+            "messages": messages,
+            "restore_pii": restore_pii,
+            "block_secrets": block_secrets,
+            "dry_run": dry_run,
+        }
+        if sign_receipt:
+            body["sign_receipt"] = True
+        extra = {"X-Upstream-Api-Key": upstream_api_key} if upstream_api_key else None
+        return self._request("POST", f"{self.base_url}/v1/proxy/chat/completions", body=body, extra_headers=extra)
+
+    def remediate_iac(
+        self,
+        *,
+        terraform_hcl: Optional[str] = None,
+        kubernetes_yaml: Optional[str] = None,
+        max_budget: Optional[float] = None,
+        sign_receipt: bool = False,
+    ) -> Dict[str, Any]:
+        params: Dict[str, Any] = {}
+        if terraform_hcl:
+            params["terraform_hcl"] = terraform_hcl
+        if kubernetes_yaml:
+            params["kubernetes_yaml"] = kubernetes_yaml
+        if max_budget is not None:
+            params["max_budget"] = max_budget
+        return self.execute("E-04", params, sign_receipt=sign_receipt)
+
     def execute(
         self,
         service_id: str,
