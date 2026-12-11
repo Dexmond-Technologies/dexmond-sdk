@@ -21,6 +21,27 @@ npx dexmond-mcp-audit --stdio "npx -y @dexmond/mcp-server" --write-lock mcp-lock
 npx dexmond-mcp-audit --stdio "npx -y @dexmond/mcp-server" --verify-lock mcp-lock.json
 ```
 
+## Runtime MCP Security Gateway (`dexmond-mcp-gateway`)
+
+Wrap any upstream stdio MCP server in Cursor, Claude Code, or Windsurf to enforce `mcp-lock.json`, quarantine poisoned tools before they enter the LLM context, strip invisible Unicode from tool outputs, and redact/block outbound secrets:
+
+```json
+{
+  "mcpServers": {
+    "guarded-upstream": {
+      "command": "npx",
+      "args": [
+        "-y", "-p", "dexmond-mcp-audit", "dexmond-mcp-gateway",
+        "--lock", "mcp-lock.json",
+        "--secret-mode", "redact",
+        "--",
+        "npx", "-y", "@modelcontextprotocol/server-filesystem@2025.3.28", "."
+      ]
+    }
+  }
+}
+```
+
 ## What It Detects
 
 | Rule ID | Severity | Description |

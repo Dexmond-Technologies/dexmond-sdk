@@ -38,15 +38,18 @@ jobs:
           (cd packages/mcp-server && npm pack --dry-run)
           node scripts/test_mcp_stdio.mjs
 
-      - name: Verify dexmond-mcp-audit CLI & mcp-lock.json rug-pull verifier (packages/mcp-audit)
+      - name: Verify dexmond-mcp-audit CLI, mcp-lock.json & Runtime MCP Security Gateway (packages/mcp-audit)
         run: |
           node --check packages/mcp-audit/index.mjs
           node --check packages/mcp-audit/lib/analyzer.mjs
           node --check packages/mcp-audit/lib/lockfile.mjs
           node --check packages/mcp-audit/lib/discover.mjs
+          node --check packages/mcp-audit/lib/gateway.mjs
           node --check packages/mcp-audit/bin/dexmond-mcp-audit.mjs
+          node --check packages/mcp-audit/bin/dexmond-mcp-gateway.mjs
           (cd packages/mcp-audit && npm pack --dry-run)
           node packages/mcp-audit/test.mjs
+          node packages/mcp-audit/test_gateway.mjs
 
       - name: Verify VS Code / Cursor Extension (packages/vscode-extension)
         run: |

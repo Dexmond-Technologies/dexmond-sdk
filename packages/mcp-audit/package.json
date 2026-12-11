@@ -1,17 +1,19 @@
 {
   "name": "dexmond-mcp-audit",
-  "version": "1.0.0",
-  "description": "Zero-dependency MCP security auditor & cryptographic mcp-lock.json rug-pull verifier for Cursor, Claude Code, Windsurf, VS Code, and remote/stdio MCP servers.",
+  "version": "1.1.0",
+  "description": "Zero-dependency MCP security auditor, cryptographic mcp-lock.json rug-pull verifier & runtime stdio MCP security gateway for Cursor, Claude Code, Windsurf, VS Code, and remote/stdio MCP servers.",
   "type": "module",
   "bin": {
-    "dexmond-mcp-audit": "./bin/dexmond-mcp-audit.mjs"
+    "dexmond-mcp-audit": "./bin/dexmond-mcp-audit.mjs",
+    "dexmond-mcp-gateway": "./bin/dexmond-mcp-gateway.mjs"
   },
   "main": "./index.mjs",
   "exports": {
     ".": "./index.mjs",
     "./analyzer": "./lib/analyzer.mjs",
     "./lockfile": "./lib/lockfile.mjs",
-    "./discover": "./lib/discover.mjs"
+    "./discover": "./lib/discover.mjs",
+    "./gateway": "./lib/gateway.mjs"
   },
   "files": [
     "index.mjs",

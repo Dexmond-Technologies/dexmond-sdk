@@ -28,3 +28,10 @@ export {
   probeStdioMcpServer,
   probeRemoteMcpServer,
 } from './lib/discover.mjs';
+
+export {
+  sanitizeSecretsInValue,
+  stripInvisibleFromContent,
+  McpSecurityGatewayPolicy,
+  startStdioMcpGateway,
+} from './lib/gateway.mjs';
