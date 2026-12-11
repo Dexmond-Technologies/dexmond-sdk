@@ -31,6 +31,7 @@ import {
   probeStdioMcpServer,
   probeRemoteMcpServer,
 } from '../lib/discover.mjs';
+import { runShadowMcpAudit } from '../lib/shadowScan.mjs';
 
 const VERSION = '1.0.0';
 const USE_COLOR = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
@@ -44,6 +45,8 @@ Usage:
 
 Options:
   --global               Also scan user-home Cursor, Claude, Windsurf & VS Code MCP configs
+  --scan-dir <root>      Recursively scan a multi-repo workspace for Shadow-MCP configs (refuses symlinks)
+  --allowlist <file>     Organization allowlist JSON for --scan-dir (flags unapproved Shadow-MCP servers)
   --tools <file>         Audit a JSON file containing MCP tools/list output (array or { tools })
   --stdio <command>      Probe a local stdio MCP server via JSON-RPC tools/list and audit its tools
   --url <https-url>      Probe a remote Streamable-HTTP MCP server via JSON-RPC tools/list
@@ -60,6 +63,8 @@ function parseCliArgs(argv) {
   const opts = {
     paths: [],
     includeGlobal: false,
+    scanDir: null,
+    allowlistPath: null,
     toolsFiles: [],
     stdioCmds: [],
     urls: [],
@@ -77,6 +82,8 @@ function parseCliArgs(argv) {
     if (a === '-h' || a === '--help') opts.help = true;
     else if (a === '-v' || a === '--version') opts.version = true;
     else if (a === '--global') opts.includeGlobal = true;
+    else if (a === '--scan-dir') opts.scanDir = argv[++i];
+    else if (a === '--allowlist') opts.allowlistPath = argv[++i];
     else if (a === '--json') opts.json = true;
     else if (a === '--tools') opts.toolsFiles.push(argv[++i]);
     else if (a === '--stdio') opts.stdioCmds.push(argv[++i]);
@@ -142,9 +149,19 @@ async function main() {
   const hasExplicitProbesOnly =
     opts.paths.length === 0 &&
     !opts.includeGlobal &&
+    !opts.scanDir &&
     (opts.toolsFiles.length > 0 || opts.stdioCmds.length > 0 || opts.urls.length > 0);
 
-  if (!hasExplicitProbesOnly) {
+  let shadowInventory = null;
+  if (opts.scanDir) {
+    const shadow = runShadowMcpAudit(opts.scanDir, { allowlistPath: opts.allowlistPath });
+    findings.push(...shadow.findings);
+    for (const [k, v] of Object.entries(shadow.serversMap)) {
+      serversMap[k] = v;
+    }
+    scannedSources.push(`scan-dir:${opts.scanDir} (${shadow.configFilesFound} config files)`);
+    shadowInventory = shadow.inventory;
+  } else if (!hasExplicitProbesOnly) {
     const configFiles = discoverMcpConfigFiles({
       explicitPaths: opts.paths,
       includeGlobal: opts.includeGlobal,
@@ -261,6 +278,7 @@ async function main() {
     grade,
     findingsCount: findings.length,
     lockStatus,
+    ...(shadowInventory ? { shadowInventory } : {}),
     findings,
   };
 

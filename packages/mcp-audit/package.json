@@ -13,7 +13,8 @@
     "./analyzer": "./lib/analyzer.mjs",
     "./lockfile": "./lib/lockfile.mjs",
     "./discover": "./lib/discover.mjs",
-    "./gateway": "./lib/gateway.mjs"
+    "./gateway": "./lib/gateway.mjs",
+    "./shadow": "./lib/shadowScan.mjs"
   },
   "files": [
     "index.mjs",

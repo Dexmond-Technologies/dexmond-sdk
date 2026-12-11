@@ -45,11 +45,13 @@ jobs:
           node --check packages/mcp-audit/lib/lockfile.mjs
           node --check packages/mcp-audit/lib/discover.mjs
           node --check packages/mcp-audit/lib/gateway.mjs
+          node --check packages/mcp-audit/lib/shadowScan.mjs
           node --check packages/mcp-audit/bin/dexmond-mcp-audit.mjs
           node --check packages/mcp-audit/bin/dexmond-mcp-gateway.mjs
           (cd packages/mcp-audit && npm pack --dry-run)
           node packages/mcp-audit/test.mjs
           node packages/mcp-audit/test_gateway.mjs
+          node packages/mcp-audit/test_shadow.mjs
 
       - name: Verify VS Code / Cursor Extension (packages/vscode-extension)
         run: |

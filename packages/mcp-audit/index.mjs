@@ -35,3 +35,9 @@ export {
   McpSecurityGatewayPolicy,
   startStdioMcpGateway,
 } from './lib/gateway.mjs';
+
+export {
+  scanWorkspaceForMcpConfigs,
+  loadAllowlistPolicy,
+  runShadowMcpAudit,
+} from './lib/shadowScan.mjs';
