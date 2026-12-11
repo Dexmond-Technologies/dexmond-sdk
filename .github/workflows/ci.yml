@@ -52,6 +52,7 @@ jobs:
           node packages/mcp-audit/test.mjs
           node packages/mcp-audit/test_gateway.mjs
           node packages/mcp-audit/test_shadow.mjs
+          node scripts/test_benchmark_mcp_registry.mjs
 
       - name: Verify VS Code / Cursor Extension (packages/vscode-extension)
         run: |
