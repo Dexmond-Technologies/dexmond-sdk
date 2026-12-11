@@ -1,0 +1,57 @@
+# Publish dexmond-mcp-audit (packages/mcp-audit) to npm with provenance.
+# Triggers:
+#   - Push tag: git tag mcp-audit-v1.0.0 && git push origin mcp-audit-v1.0.0
+#   - Manual workflow_dispatch (dry_run=true by default)
+# Auth: uses NPM_TOKEN / NPM_API_TOKEN repo secret or npm OIDC Trusted Publishing (id-token: write).
+name: Publish dexmond-mcp-audit to npm
+
+on:
+  push:
+    tags:
+      - 'mcp-audit-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify, test, and pack without publishing to npm"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify_and_publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Verify, Test & Pack dexmond-mcp-audit
+        working-directory: packages/mcp-audit
+        run: |
+          node --check index.mjs
+          node --check lib/analyzer.mjs
+          node --check lib/lockfile.mjs
+          node --check lib/discover.mjs
+          node --check bin/dexmond-mcp-audit.mjs
+          node test.mjs
+          npm pack --dry-run
+
+      - name: Publish dexmond-mcp-audit to npm
+        if: ${{ startsWith(github.ref, 'refs/tags/mcp-audit-v') || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+        working-directory: packages/mcp-audit
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM_API_TOKEN }}
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "Skipping ${PKG_NAME}@${PKG_VER}: already published on npm."
+          else
+            npm publish --provenance --access public
+          fi

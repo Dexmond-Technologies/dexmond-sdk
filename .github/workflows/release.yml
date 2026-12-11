@@ -68,6 +68,13 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM_API_TOKEN }}
         run: npm publish --provenance --access public
+      - name: Publish dexmond-mcp-audit with npm provenance
+        working-directory: packages/mcp-audit
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM_API_TOKEN }}
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          npm view "dexmond-mcp-audit@${PKG_VER}" version >/dev/null 2>&1 || npm publish --provenance --access public
 
   publish_pypi:
     needs: verify
