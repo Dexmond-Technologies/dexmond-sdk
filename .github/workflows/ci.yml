@@ -43,9 +43,12 @@ jobs:
           node --check packages/vscode-extension/extension.js
           node packages/vscode-extension/test.mjs
 
-      - name: Verify actions/dexmond-gate
+      - name: Verify actions/dexmond-gate & RLSGuard Auto-Fix Patch Engine
         working-directory: actions/dexmond-gate
-        run: node --check run.mjs
+        run: |
+          node --check run.mjs
+          node --check rls_autofix.mjs
+          node test_rls_autofix.mjs
 
       - name: Build & Verify Python SDK, Middleware, LLM Adapters & Live CLI Smoke Test (dexmond-sdk)
         run: |
