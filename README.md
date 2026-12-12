@@ -12,11 +12,14 @@
 
 Official zero-dependency developer packages for the **Dexmond Commercial API & Unified Agent Platform** — connect **Claude**, **Gemini**, **OpenAI**, or local models to specialized operational modules (Sentinel 2.0 firewall, Android ProLab, Shield DLP/Prompt Guard, MIE malware inspection, SQL-Alpha, CypherNight, Law GDPR/AI Act, Elysium orbital, AUTODRONE) under one prepaid API key.
 
+- **Canonical Production API Endpoint (Live GA):** `https://dexmond.com/api/v1/commerce.php` *(EU Commercial Gateway — Stripe-billed, Supabase EU-backed; used by default by `@dexmond/sdk`, `dexmond-sdk`, `@dexmond/mcp-server`, and `dexmond-gate-action`)*
+- **1-Click Self-Serve API Keys (No Signup Wall):** https://dexmond.com/shield-checkout.php?pack=credits_eur_10 *(€10 prepaid pack)* · https://dexmond.com/pricing.html *(Shield Pro €29/mo, Team €99/mo, Org €299/mo)*
 - **Free starter credits:** Every verified account gets **5,000 free welcome credits (€5.00 value)** at https://dexmond.com/register.php (`+500` with promo code `DEXMOND2026`).
 - **GitHub Marketplace Action:** https://github.com/marketplace/actions/dexmond-security-gate (`uses: Dexmond-Technologies/dexmond-gate-action@v1`)
 - **Live Module Discovery (no key required):** https://dexmond.com/api/v1/modules.php
+- **Public Benchmarks & Real-World Audits:** https://github.com/Dexmond-Technologies/dexmond-security-benchmarks
 - **18 Runnable Recipes (`--demo` mode + Claude/Gemini/OpenAI + Loopback Bridges):** https://github.com/Dexmond-Technologies/dexmond-cookbook
-- **Integrations Hub & Docs:** https://dexmond.com/modules.html · https://dexmond.com/integrations.html · https://dexmond.com/api-docs.html
+- **Integrations Hub & Docs:** https://dexmond.com/modules.html · https://dexmond.com/integrations.html · https://dexmond.com/api-docs.html · https://dexmond.com/architecture.html · https://dexmond.com/roadmap.html
 
 ## Packages in This Repository
 
