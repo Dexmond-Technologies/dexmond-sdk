@@ -25,11 +25,12 @@ Official zero-dependency developer packages for the **Dexmond Commercial API & U
 
 | Package | Registry | Directory | Install / Usage |
 |---|---|---|---|
-| **`@dexmond/sdk` (`v3.6.2`)** | [npm](https://www.npmjs.com/package/@dexmond/sdk) | [`packages/sdk`](packages/sdk) | `npm install @dexmond/sdk` (Client + Streamable-HTTP MCP + Express/Next/Vercel Middleware + Claude/Gemini/OpenAI Adapters) |
+| **`@dexmond/sdk` (`v3.6.3`)** | [npm](https://www.npmjs.com/package/@dexmond/sdk) | [`packages/sdk`](packages/sdk) | `npm install @dexmond/sdk` (Client + Streamable-HTTP MCP + Express/Next/Vercel Middleware + Claude/Gemini/OpenAI Adapters) |
 | **`@dexmond/mcp-server` (`v2.7.1`)** | [npm](https://www.npmjs.com/package/@dexmond/mcp-server) · [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond) | [`packages/mcp-server`](packages/mcp-server) | `npx -y @dexmond/mcp-server` (34 MCP `2025-06-18` annotated tools incl. Sentinel & Android ProLab edge bridges) |
-| **`dexmond-sdk` (`v3.6.2`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
-| **`dexmond-gate` Action (`v1.2.1`)** | [GitHub Marketplace](https://github.com/marketplace/actions/dexmond-security-gate) | [`actions/dexmond-gate`](actions/dexmond-gate) | `uses: Dexmond-Technologies/dexmond-gate-action@v1` |
-| **`dexmond-security` VS Code / Cursor Extension (`v1.0.0`)** | VS Code / Cursor | [`packages/vscode-extension`](packages/vscode-extension) | Inline `DiagnosticSeverity` squiggles for DLP secrets, Supabase/PostgreSQL RLS, 17-CWE review & MCP tool-poisoning (`demo_mode` or `DEXMOND_API_KEY`) |
+| **`dexmond-mcp-audit` (`v1.1.1`)** | [npm](https://www.npmjs.com/package/dexmond-mcp-audit) | [`packages/mcp-audit`](packages/mcp-audit) | `npx dexmond-mcp-audit` (MCP security auditor, `mcp-lock.json` rug-pull verifier & runtime stdio gateway) |
+| **`dexmond-sdk` (`v3.6.3`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
+| **`dexmond-gate` Action (`v1.3.1`)** | [GitHub Marketplace](https://github.com/marketplace/actions/dexmond-security-gate) | [`actions/dexmond-gate`](actions/dexmond-gate) | `uses: Dexmond-Technologies/dexmond-gate-action@v1` |
+| **`dexmond-security` VS Code / Cursor Extension (`v1.1.0`)** | VS Code / Cursor | [`packages/vscode-extension`](packages/vscode-extension) | Inline `DiagnosticSeverity` squiggles for DLP secrets, Supabase/PostgreSQL RLS, 17-CWE review & MCP tool-poisoning (`demo_mode` or `DEXMOND_API_KEY`) |
 
 ## 10-Second Quickstarts
 

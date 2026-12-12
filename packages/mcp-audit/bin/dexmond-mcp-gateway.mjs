@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * dexmond-mcp-gateway CLI v1.1.0 — Runtime MCP Security Gateway (Zero Dependencies)
+ * dexmond-mcp-gateway CLI v1.1.1 — Runtime MCP Security Gateway (Zero Dependencies)
  *
  * Usage:
  *   dexmond-mcp-gateway [--lock mcp-lock.json] [--secret-mode redact|block] [--block-on high|critical] [--server-name name] -- <upstream-cmd> [args...]
@@ -8,7 +8,7 @@
 import { McpSecurityGatewayPolicy, startStdioMcpGateway } from '../lib/gateway.mjs';
 
 function printHelp() {
-  console.error(`dexmond-mcp-gateway v1.1.0 — Runtime MCP Security Firewall & Lockfile Enforcer
+  console.error(`dexmond-mcp-gateway v1.1.1 — Runtime MCP Security Firewall & Lockfile Enforcer
 
 Usage:
   dexmond-mcp-gateway [options] -- <upstream-command> [upstream-args...]

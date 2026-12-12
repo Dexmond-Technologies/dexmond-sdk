@@ -703,7 +703,7 @@ class DexmondUnifiedClient:
             {
                 "protocolVersion": protocol_version,
                 "capabilities": {},
-                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.6.0"},
+                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.6.3"},
             },
             require_auth=False,
             protocol_version=protocol_version,

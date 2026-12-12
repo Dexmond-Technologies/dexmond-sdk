@@ -591,7 +591,7 @@ export class DexmondUnifiedClient {
   }
 
   /** Perform an unauthenticated MCP `initialize` handshake against `POST /mcp`. */
-  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.6.0' }, protocolVersion = '2025-06-18') {
+  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.6.3' }, protocolVersion = '2025-06-18') {
     return this.mcpRequest('initialize', { protocolVersion, capabilities: {}, clientInfo }, { requireAuth: false, protocolVersion });
   }
 

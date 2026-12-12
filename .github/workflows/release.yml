@@ -10,7 +10,7 @@ name: Release SDKs & MCP (OIDC + Provenance)
 on:
   push:
     tags:
-      - 'v*.*.*'
+      - 'v[0-9]*.[0-9]*.[0-9]*'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -62,19 +62,38 @@ jobs:
         working-directory: packages/sdk
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM_API_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "Skipping ${PKG_NAME}@${PKG_VER}: already published on npm."
+          else
+            npm publish --provenance --access public
+          fi
       - name: Publish @dexmond/mcp-server with npm provenance
         working-directory: packages/mcp-server
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM_API_TOKEN }}
-        run: npm publish --provenance --access public
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "Skipping ${PKG_NAME}@${PKG_VER}: already published on npm."
+          else
+            npm publish --provenance --access public
+          fi
       - name: Publish dexmond-mcp-audit with npm provenance
         working-directory: packages/mcp-audit
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN || secrets.NPM_API_TOKEN }}
         run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
           PKG_VER=$(node -p "require('./package.json').version")
-          npm view "dexmond-mcp-audit@${PKG_VER}" version >/dev/null 2>&1 || npm publish --provenance --access public
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "Skipping ${PKG_NAME}@${PKG_VER}: already published on npm."
+          else
+            npm publish --provenance --access public
+          fi
 
   publish_pypi:
     needs: verify
@@ -88,6 +107,8 @@ jobs:
           path: dist/
       - name: Publish dexmond-sdk to PyPI (OIDC Trusted Publishing)
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
 
   github_release_and_smoke:
     needs: [publish_npm, publish_pypi]

@@ -1,6 +1,6 @@
 {
   "name": "dexmond-mcp-audit",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Zero-dependency MCP security auditor, cryptographic mcp-lock.json rug-pull verifier & runtime stdio MCP security gateway for Cursor, Claude Code, Windsurf, VS Code, and remote/stdio MCP servers.",
   "type": "module",
   "bin": {

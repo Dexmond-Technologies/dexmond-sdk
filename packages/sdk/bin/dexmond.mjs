@@ -186,7 +186,7 @@ async function runMcpCheck(targetUrl, apiKey) {
     .replace(/\/v1\/mcp$|\/mcp$/, '');
   const u = new DexmondUnifiedClient({ baseUrl: rawBase, apiKey });
   const t0 = Date.now();
-  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.6.1' });
+  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.6.3' });
   const tools = await u.mcpListTools();
   const secretArgRe = /^(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|private[_-]?key)$/i;
   const missingAnnotations = [];
@@ -224,7 +224,7 @@ async function runMcpCheck(targetUrl, apiKey) {
 
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log(`Dexmond CLI v3.6.1 — Operational Infrastructure for AI Agents
+    console.log(`Dexmond CLI v3.6.3 — Operational Infrastructure for AI Agents
 Setup & Diagnostics:
   dexmond init --key dx_live_... [--base https://dexmond.com]
   dexmond doctor                   Verify Node runtime, API key, live modules & loopback bridges

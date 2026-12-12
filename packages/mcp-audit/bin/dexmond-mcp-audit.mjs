@@ -33,7 +33,7 @@ import {
 } from '../lib/discover.mjs';
 import { runShadowMcpAudit } from '../lib/shadowScan.mjs';
 
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const USE_COLOR = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 const c = (code, txt) => (USE_COLOR ? `\x1b[${code}m${txt}\x1b[0m` : String(txt));
 
