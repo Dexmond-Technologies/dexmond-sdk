@@ -4,8 +4,8 @@
   "description": "Zero-dependency MCP security auditor, cryptographic mcp-lock.json rug-pull verifier & runtime stdio MCP security gateway for Cursor, Claude Code, Windsurf, VS Code, and remote/stdio MCP servers.",
   "type": "module",
   "bin": {
-    "dexmond-mcp-audit": "./bin/dexmond-mcp-audit.mjs",
-    "dexmond-mcp-gateway": "./bin/dexmond-mcp-gateway.mjs"
+    "dexmond-mcp-audit": "bin/dexmond-mcp-audit.mjs",
+    "dexmond-mcp-gateway": "bin/dexmond-mcp-gateway.mjs"
   },
   "main": "./index.mjs",
   "types": "./index.d.ts",
@@ -51,7 +51,7 @@
   "homepage": "https://dexmond.com/rlsguard.html",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Dexmond-Technologies/dexmond-sdk.git",
+    "url": "git+https://github.com/Dexmond-Technologies/dexmond-sdk.git",
     "directory": "packages/mcp-audit"
   },
   "bugs": {
