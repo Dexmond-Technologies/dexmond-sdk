@@ -9,7 +9,12 @@ function rawHttpRequest({ port, method = 'GET', path = '/health', headers = {}, 
       res.on('data', (c) => { data += c.toString('utf8'); });
       res.on('end', () => {
         let json = null;
-        try { json = JSON.parse(data); } catch {}
+        try {
+          json = JSON.parse(data);
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err;
+          json = null;
+        }
         resolve({ status: res.statusCode, headers: res.headers, json, raw: data });
       });
     });

@@ -42,7 +42,7 @@ const TOOLS = [
     name: 'dexmond_mcp_audit',
     service: 'shield',
     operation: 'mcp_audit',
-    description: 'Audit another MCP server tools/list JSON manifest for tool-poisoning directives, BiDi Unicode smuggling, credential-in-argument leaks, missing/contradictory MCP 2025-06-18 annotations, and unconstrained shell/SQL/SSRF sinks (20 credits).',
+    description: 'Audit another MCP server tools/list JSON manifest for tool-poisoning directives, BiDi Unicode smuggling, leaked secret arguments, missing or contradictory MCP 2025-06-18 annotations, and unconstrained shell/SQL/SSRF sinks (20 credits).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -578,12 +578,21 @@ async function invokeLocalBridge(bridgeType, args) {
     signal: AbortSignal.timeout(15000),
   });
   const text = await res.text();
-  let parsed = null;
-  try { parsed = JSON.parse(text); } catch (_) {}
+  const parsed = parseJsonOrNull(text);
   return {
     isError: !res.ok || (parsed && parsed.ok === false),
     content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
   };
+}
+
+function parseJsonOrNull(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    return null;
+  }
 }
 
 function send(obj) {
@@ -612,8 +621,7 @@ async function invokeDexmond(tool, args) {
     if (args?.tier) qs.set('tier', String(args.tier));
     const res = await fetch(`${UNIFIED_API_URL}/v1/tools?${qs.toString()}`, { headers: { Accept: 'application/json' } });
     const text = await res.text();
-    let parsed = null;
-    try { parsed = JSON.parse(text); } catch (_) {}
+    const parsed = parseJsonOrNull(text);
     return {
       isError: !res.ok || (parsed && parsed.ok === false),
       content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
@@ -641,8 +649,7 @@ async function invokeDexmond(tool, args) {
       }),
     });
     const text = await res.text();
-    let parsed = null;
-    try { parsed = JSON.parse(text); } catch (_) {}
+    const parsed = parseJsonOrNull(text);
     return {
       isError: !res.ok || (parsed && parsed.ok === false),
       content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
@@ -662,8 +669,7 @@ async function invokeDexmond(tool, args) {
     }),
   });
   const text = await res.text();
-  let parsed = null;
-  try { parsed = JSON.parse(text); } catch (_) {}
+  const parsed = parseJsonOrNull(text);
   return {
     isError: !res.ok || (parsed && parsed.ok === false),
     content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],

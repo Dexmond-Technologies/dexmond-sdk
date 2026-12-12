@@ -27,7 +27,12 @@ async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
     const res = await fetch(url, { ...init, signal: controller.signal });
     const text = await res.text();
     let json = null;
-    try { json = JSON.parse(text); } catch (_) {}
+    try {
+      json = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      json = null;
+    }
     return { res, text, json };
   } finally {
     clearTimeout(timer);

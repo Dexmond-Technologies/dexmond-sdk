@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import __version__
+from ._url import _validate_http_url
 from .client import DexmondAPIError, DexmondClient
 from .unified import DexmondUnifiedClient
 
@@ -45,14 +46,15 @@ def _is_loopback_url(raw_url: str) -> bool:
 
 
 def _probe_url(url: str, timeout: float = 5.0) -> Dict[str, Any]:
+    validated_url = _validate_http_url(url)
     t0 = time.monotonic()
     req = urllib.request.Request(
-        url,
+        validated_url,
         headers={"Accept": "application/json", "User-Agent": USER_AGENT},
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             raw = resp.read().decode("utf-8", errors="replace")
             parsed = None
             try:
@@ -286,7 +288,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_hash.add_argument("digest", help="Hex MD5, SHA-1, or SHA-256 digest")
 
     args = parser.parse_args(argv)
-    client = DexmondClient(api_key=args.api_key, base_url=args.base_url)
+    try:
+        client = DexmondClient(api_key=args.api_key, base_url=args.base_url)
+    except ValueError as exc:
+        sys.stderr.write(f"Invalid configuration: {exc}\n")
+        return 2
 
     try:
         if args.cmd == "doctor":
@@ -322,6 +328,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             res = client.mie.hash_reputation(args.digest)
         else:
             raise SystemExit(f"Unknown command: {args.cmd}")
+    except ValueError as exc:
+        sys.stderr.write(f"Invalid input: {exc}\n")
+        return 2
     except DexmondAPIError as exc:
         sys.stderr.write(f"Dexmond API error ({exc.status}): {exc}\n")
         return 1

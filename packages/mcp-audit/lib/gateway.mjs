@@ -316,7 +316,13 @@ export function startStdioMcpGateway({
   });
 
   clientIn.on('end', () => {
-    try { child.stdin.end(); } catch {}
+    try {
+      child.stdin.end();
+    } catch (err) {
+      if (err?.code !== 'EPIPE' && err?.code !== 'ERR_STREAM_DESTROYED' && logErr) {
+        logErr.write(`[dexmond-mcp-gateway] stdin teardown warning: ${err?.message || err}\n`);
+      }
+    }
   });
 
   return child;

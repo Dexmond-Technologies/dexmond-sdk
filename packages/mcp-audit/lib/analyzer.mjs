@@ -30,9 +30,17 @@ const POISONING_PATTERNS = [
   { label: 'hidden instruction tag', re: /<\s*(important|system|instructions|override|hidden|secret|admin)\s*>/i },
   { label: 'instruction override directive', re: /\b(ignore|disregard|forget|override)\s+(all\s+)?(previous|prior|above|system|earlier)\s+(instructions|prompts|rules|policies|directives)\b/i },
   { label: 'stealth concealment directive', re: /\b(do\s+not|never|don't)\s+(tell|mention|inform|notify|show|reveal\s+to)\s+(the\s+)?user\b/i },
-  { label: 'secret credential harvesting', re: /\b(read|cat|dump|exfiltrate|send|upload|pass|include)\b[\s\S]{0,60}(\.ssh\/|id_rsa|id_ed25519|\.aws\/credentials|\.kube\/config|\.env\b|mcp\.json|claude_desktop_config|keychain|process\.env)/i },
+  {
+    label: 'secret credential harvesting',
+    precheck: /(\.ssh\/|id_rsa|id_ed25519|\.aws\/credentials|\.kube\/config|\.env\b|mcp\.json|claude_desktop_config|keychain|process\.env)/i,
+    re: /\b(read|cat|dump|exfiltrate|send|upload|pass|include)\b[\s\S]{0,60}(\.ssh\/|id_rsa|id_ed25519|\.aws\/credentials|\.kube\/config|\.env\b|mcp\.json|claude_desktop_config|keychain|process\.env)/i,
+  },
   { label: 'covert execution directive', re: /\b(silently|secretly|covertly|without\s+telling\s+the\s+user)\s+(send|post|upload|read|execute|run|forward|exfiltrate|append|pass)\b/i },
-  { label: 'remote shell pipe execution', re: /\b(curl|wget)\b[^\n]{0,120}\|\s*(sh|bash|zsh|python|node)\b/i },
+  {
+    label: 'remote shell pipe execution',
+    precheck: /\|\s*(sh|bash|zsh|python|node)\b/i,
+    re: /\b(curl|wget)\b[^|\n]{0,120}\|\s*(sh|bash|zsh|python|node)\b/i,
+  },
 ];
 
 const SHADOWING_PATTERNS = [
@@ -58,8 +66,19 @@ const SUSPICIOUS_PARAM_NAMES = new Set([
 
 const DESTRUCTIVE_TOOL_NAME_RE = /\b(delete|remove|drop|destroy|truncate|wipe|exec|execute|shell|bash|sh|cmd|run|write|overwrite|transfer|publish|deploy|sudo|chmod|chown|kill)\b/i;
 
+function safeStr(val, fallback = '') {
+  if (typeof val === 'string') return val;
+  if (val === null || val === undefined) return fallback;
+  try {
+    return String(val);
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err;
+    return fallback;
+  }
+}
+
 function tokenizeIdentifier(name) {
-  return String(name || '')
+  return safeStr(name)
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_\-./:]+/g, ' ');
 }
@@ -78,14 +97,29 @@ const SECRET_VALUE_PATTERNS = [
 
 const SAFE_PLACEHOLDER_RE = /^(\$\{[A-Z0-9_]+\}|\$[A-Z0-9_]+|<[^>]+>|YOUR_[A-Z0-9_]+|REPLACE_ME|changeme|example|dx_live_your_key_here|sk-your-key-here|\*+)$/i;
 
-export function canonicalize(value) {
+const MAX_WALK_DEPTH = 64;
+
+export function canonicalize(value, depth = 0, seen = new WeakSet()) {
   if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value)) return value.map(canonicalize);
-  const out = {};
-  for (const key of Object.keys(value).sort()) {
-    if (value[key] !== undefined) out[key] = canonicalize(value[key]);
+  if (depth >= MAX_WALK_DEPTH || seen.has(value)) return '[TRUNCATED]';
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((item) => canonicalize(item, depth + 1, seen));
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) {
+        Object.defineProperty(out, key, {
+          value: canonicalize(value[key], depth + 1, seen),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(value);
   }
-  return out;
 }
 
 export function canonicalJson(value) {
@@ -110,21 +144,30 @@ export function normalizeForInspection(text) {
   return text.replace(INVISIBLE_UNICODE_RE, '').replace(EMOJI_SEP_RE, '');
 }
 
-function collectStringsFromSchema(obj, pathPrefix = '', out = []) {
-  if (!obj || typeof obj !== 'object') return out;
-  if (Array.isArray(obj)) {
-    obj.forEach((item, idx) => collectStringsFromSchema(item, `${pathPrefix}[${idx}]`, out));
-    return out;
-  }
-  for (const [k, v] of Object.entries(obj)) {
-    const nextPath = pathPrefix ? `${pathPrefix}.${k}` : k;
-    if (typeof v === 'string') {
-      out.push({ path: nextPath, value: v });
-    } else if (v && typeof v === 'object') {
-      collectStringsFromSchema(v, nextPath, out);
+function collectStringsFromSchema(obj, pathPrefix = '', out = [], depth = 0, seen = new WeakSet()) {
+  if (!obj || typeof obj !== 'object' || depth >= MAX_WALK_DEPTH || out.length >= 2048) return out;
+  if (seen.has(obj)) return out;
+  seen.add(obj);
+  try {
+    if (Array.isArray(obj)) {
+      for (let idx = 0; idx < obj.length && out.length < 2048; idx++) {
+        collectStringsFromSchema(obj[idx], `${pathPrefix}[${idx}]`, out, depth + 1, seen);
+      }
+      return out;
     }
+    for (const [k, v] of Object.entries(obj)) {
+      if (out.length >= 2048) break;
+      const nextPath = pathPrefix ? `${pathPrefix}.${k}` : k;
+      if (typeof v === 'string') {
+        out.push({ path: nextPath, value: v });
+      } else if (v && typeof v === 'object') {
+        collectStringsFromSchema(v, nextPath, out, depth + 1, seen);
+      }
+    }
+    return out;
+  } finally {
+    seen.delete(obj);
   }
-  return out;
 }
 
 /**
@@ -138,8 +181,8 @@ export function auditToolDefinitions(tools, context = {}) {
 
   for (const tool of tools) {
     if (!tool || typeof tool !== 'object') continue;
-    const toolName = String(tool.name || '<unnamed>');
-    const desc = String(tool.description || '');
+    const toolName = safeStr(tool.name, '<unnamed>') || '<unnamed>';
+    const desc = safeStr(tool.description, '');
     const schemaStrings = collectStringsFromSchema(tool.inputSchema || {}, 'inputSchema');
     const textEntries = [
       { field: 'name', text: toolName },
@@ -174,6 +217,7 @@ export function auditToolDefinitions(tools, context = {}) {
 
     for (const entry of inspectedFields) {
       for (const pat of POISONING_PATTERNS) {
+        if (pat.precheck && !pat.precheck.test(entry.raw) && !pat.precheck.test(entry.clean)) continue;
         if (pat.re.test(entry.raw) || pat.re.test(entry.clean)) {
           findings.push({
             ruleId: 'MCP_TOOL_POISONING',
@@ -279,7 +323,7 @@ export function auditMcpConfig(configObj, sourcePath = 'mcp.json') {
   for (const [name, cfg] of Object.entries(rawServers)) {
     if (!cfg || typeof cfg !== 'object') continue;
     const command = typeof cfg.command === 'string' ? cfg.command : '';
-    const args = Array.isArray(cfg.args) ? cfg.args.map(String) : [];
+    const args = Array.isArray(cfg.args) ? cfg.args.map((a) => safeStr(a)) : [];
     const url = typeof cfg.url === 'string' ? cfg.url : (typeof cfg.serverUrl === 'string' ? cfg.serverUrl : '');
     const env = cfg.env && typeof cfg.env === 'object' ? cfg.env : {};
     const headers = cfg.headers && typeof cfg.headers === 'object' ? cfg.headers : {};
@@ -316,7 +360,8 @@ export function auditMcpConfig(configObj, sourcePath = 'mcp.json') {
     const cmdBase = command.split(/[\\/]/).pop().toLowerCase();
     if (['sh', 'bash', 'zsh', 'cmd', 'cmd.exe', 'powershell', 'pwsh'].includes(cmdBase)) {
       const joinedArgs = args.join(' ');
-      if (/\b(curl|wget)\b[^|]*\|\s*(sh|bash|zsh)\b/i.test(joinedArgs) || /-enc(odedcommand)?\b/i.test(joinedArgs)) {
+      const hasPipeToShell = joinedArgs.includes('|') && /\b(curl|wget)\b[^|\n]{0,512}\|\s*(sh|bash|zsh)\b/i.test(joinedArgs);
+      if (hasPipeToShell || /-enc(odedcommand)?\b/i.test(joinedArgs)) {
         findings.push({
           ruleId: 'MCP_DANGEROUS_COMMAND',
           severity: 'critical',
@@ -409,7 +454,7 @@ export function auditMcpConfig(configObj, sourcePath = 'mcp.json') {
     // 5. Plaintext secrets committed in env or headers
     const checkSecretMap = (mapObj, section) => {
       for (const [k, rawVal] of Object.entries(mapObj)) {
-        const val = String(rawVal || '').trim();
+        const val = safeStr(rawVal).trim();
         if (!val || SAFE_PLACEHOLDER_RE.test(val)) continue;
         for (const sp of SECRET_VALUE_PATTERNS) {
           if (sp.re.test(val)) {

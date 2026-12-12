@@ -8,8 +8,12 @@
     "dexmond-mcp-gateway": "./bin/dexmond-mcp-gateway.mjs"
   },
   "main": "./index.mjs",
+  "types": "./index.d.ts",
   "exports": {
-    ".": "./index.mjs",
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
     "./analyzer": "./lib/analyzer.mjs",
     "./lockfile": "./lib/lockfile.mjs",
     "./discover": "./lib/discover.mjs",
@@ -18,6 +22,7 @@
   },
   "files": [
     "index.mjs",
+    "index.d.ts",
     "bin/",
     "lib/",
     "README.md",

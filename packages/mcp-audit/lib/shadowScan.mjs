@@ -142,7 +142,10 @@ function serverMatchesAllowlist(name, meta, policy) {
     try {
       const host = new URL(meta.url).hostname.toLowerCase();
       if (policy.allowedDomains.has(host)) return true;
-    } catch {}
+    } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      // Malformed URL cannot match an allowlisted domain; continue to package checks
+    }
   }
 
   if (Array.isArray(meta.args)) {

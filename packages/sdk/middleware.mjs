@@ -173,7 +173,10 @@ export function wrapNextHandler(client, handler, options = {}) {
             .join('\n');
         }
       }
-    } catch (_) {}
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      textToScan = rawBody;
+    }
 
     const report = await runGuardText(client, textToScan, options);
     if (!report.allowed && mode === 'block') {

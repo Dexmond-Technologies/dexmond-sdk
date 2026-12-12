@@ -129,7 +129,13 @@ export function probeStdioMcpServer(cmdLine, options = {}) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try { child.kill('SIGTERM'); } catch {}
+      try {
+        child.kill('SIGTERM');
+      } catch (killErr) {
+        if (killErr?.code !== 'ESRCH') {
+          stderrBuf += `\n[teardown] ${killErr?.message || killErr}`;
+        }
+      }
       if (err) reject(err);
       else resolve(result);
     };

@@ -9,8 +9,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Dict, List, Optional, Sequence
 
+from ._url import _validate_http_url
 from .errors import DexmondAPIError
 
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
@@ -33,13 +34,14 @@ def _is_legacy_commerce_host(base_url: str) -> bool:
 
 
 def _http_get_json(url: str, timeout: float = 30.0) -> Dict[str, Any]:
+    validated_url = _validate_http_url(url)
     req = urllib.request.Request(
-        url,
+        validated_url,
         headers={"Accept": "application/json", "User-Agent": _USER_AGENT},
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="replace")
@@ -157,9 +159,9 @@ class DexmondUnifiedClient:
         max_retries: int = 2,
     ) -> None:
         self.api_key = api_key if api_key is not None else os.environ.get("DEXMOND_API_KEY", "")
-        self.base_url = (
-            base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL
-        ).rstrip("/")
+        self.base_url = _validate_http_url(
+            (base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL).rstrip("/")
+        )
         self.timeout = timeout
         self.max_retries = max_retries
 
@@ -232,13 +234,14 @@ class DexmondUnifiedClient:
             body["version"] = version
         if sign_receipt:
             body["sign_receipt"] = True
+        url = _validate_http_url(f"{self.base_url}/v1/mcp/scorecard")
         req = urllib.request.Request(
-            f"{self.base_url}/v1/mcp/scorecard",
+            url,
             data=json.dumps(body).encode("utf-8"),
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
 
     def get_mcp_scorecard(self, token: str) -> Dict[str, Any]:
@@ -661,14 +664,15 @@ class DexmondUnifiedClient:
         }
         if params is not None:
             payload["params"] = params
+        url = _validate_http_url(f"{self.base_url}/v1/mcp")
         req = urllib.request.Request(
-            f"{self.base_url}/v1/mcp",
+            url,
             data=json.dumps(payload).encode("utf-8"),
             headers=headers,
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                 parsed = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
@@ -751,11 +755,12 @@ class DexmondUnifiedClient:
             "X-API-Key": self.api_key,
             **(extra_headers or {}),
         }
+        validated_url = _validate_http_url(url)
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
-            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            req = urllib.request.Request(validated_url, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 raw = exc.read().decode("utf-8", errors="replace")

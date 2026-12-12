@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional
 
+from ._url import _validate_http_url
 from .errors import DexmondAPIError
 from .unified import (
     DEFAULT_UNIFIED_BASE_URL,
@@ -139,10 +140,12 @@ class DexmondClient:
         max_retries: int = 2,
     ) -> None:
         self.api_key = api_key if api_key is not None else os.environ.get("DEXMOND_API_KEY", "")
-        self.base_url = (base_url or os.environ.get("DEXMOND_API_BASE") or "https://dexmond.com").rstrip("/")
-        self.unified_base_url = (
-            unified_base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL
-        ).rstrip("/")
+        self.base_url = _validate_http_url(
+            (base_url or os.environ.get("DEXMOND_API_BASE") or "https://dexmond.com").rstrip("/")
+        )
+        self.unified_base_url = _validate_http_url(
+            (unified_base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL).rstrip("/")
+        )
         self.timeout = timeout
         self.max_retries = max_retries
 
@@ -151,20 +154,22 @@ class DexmondClient:
         self.mie = MieAPI(self, "mie")
 
     def status(self) -> Dict[str, Any]:
-        req = urllib.request.Request(f"{self.base_url}/api/status.php", method="GET")
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+        url = _validate_http_url(f"{self.base_url}/api/status.php")
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
 
     def demo(self, demo_op: str, payload: Dict[str, Any]) -> Dict[str, Any]:
         """Run a zero-signup public demo operation against /api/demo.php (rate-limited)."""
+        url = _validate_http_url(f"{self.base_url}/api/demo.php")
         data = json.dumps({"demo": demo_op, "input": payload}).encode("utf-8")
         req = urllib.request.Request(
-            f"{self.base_url}/api/demo.php",
+            url,
             data=data,
             headers={"Content-Type": "application/json", "User-Agent": "dexmond-sdk-python/3.2.1"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
 
     def prompt_guard(self, text: str, deep_scan: bool = False) -> Dict[str, Any]:
@@ -261,12 +266,13 @@ class DexmondClient:
         if access_class:
             params["access_class"] = access_class
         qs = f"?{urllib.parse.urlencode(params)}" if params else ""
+        url = _validate_http_url(f"{self.base_url}/api/v1/modules.php{qs}")
         req = urllib.request.Request(
-            f"{self.base_url}/api/v1/modules.php{qs}",
+            url,
             headers={"Accept": "application/json", "User-Agent": "dexmond-sdk-python/3.5.0"},
             method="GET",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
 
     def get_module(self, module_id: str) -> Optional[Dict[str, Any]]:
@@ -355,11 +361,12 @@ class DexmondClient:
             "X-API-Key": self.api_key,
             **(extra_headers or {}),
         }
+        validated_url = _validate_http_url(url)
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
-            req = urllib.request.Request(url, data=data, headers=headers, method=method)
+            req = urllib.request.Request(validated_url, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 raw = exc.read().decode("utf-8", errors="replace")

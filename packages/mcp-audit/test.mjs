@@ -228,7 +228,7 @@ const OWN_MCP_SERVER = path.resolve(__dirname, '..', 'mcp-server', 'index.mjs');
 if (fs.existsSync(OWN_MCP_SERVER)) {
   const out = execFileSync(process.execPath, [
     CLI_BIN,
-    '--stdio', `${process.execPath} "${OWN_MCP_SERVER}"`,
+    '--stdio', `"${process.execPath}" "${OWN_MCP_SERVER}"`,
     '--fail-on', 'high',
     '--json',
   ], { encoding: 'utf8' });

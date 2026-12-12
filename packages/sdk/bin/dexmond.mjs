@@ -22,10 +22,13 @@ function out(obj) {
 }
 
 function readConfig() {
+  if (!fs.existsSync(CONFIG_PATH)) return {};
   try {
-    if (fs.existsSync(CONFIG_PATH)) return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
-  } catch (_) {}
-  return {};
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch (err) {
+    process.stderr.write(`Warning: ignoring unreadable config ${CONFIG_PATH}: ${err?.message || err}\n`);
+    return {};
+  }
 }
 
 function readFileOrText(arg) {
@@ -55,7 +58,12 @@ async function probeUrl(url, timeoutMs = 4000) {
     });
     const text = await res.text();
     let json = null;
-    try { json = JSON.parse(text); } catch (_) {}
+    try {
+      json = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      json = null;
+    }
     return { reachable: true, status: res.status, ok: res.ok, latency_ms: Date.now() - t0, json };
   } catch (err) {
     return { reachable: false, status: 0, ok: false, latency_ms: Date.now() - t0, error: String(err.message || err) };
@@ -78,7 +86,9 @@ async function runDoctor(client) {
     try {
       const mode = fs.statSync(CONFIG_PATH).mode & 0o777;
       configPerms = '0' + mode.toString(8);
-    } catch (_) {}
+    } catch (err) {
+      configPerms = `unreadable(${err?.code || 'error'})`;
+    }
   }
   const hasKey = Boolean(client.apiKey);
   const validFormat = hasKey && client.apiKey.startsWith('dx_live_');

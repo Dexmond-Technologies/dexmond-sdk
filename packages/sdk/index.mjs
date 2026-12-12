@@ -264,7 +264,12 @@ export class DexmondClient {
         clearTimeout(timer);
         const text = await res.text();
         let json = null;
-        try { json = JSON.parse(text); } catch (_) {}
+        try {
+          json = JSON.parse(text);
+        } catch (err) {
+          if (!(err instanceof SyntaxError)) throw err;
+          json = null;
+        }
 
         if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
           const waitSec = Math.min(5, Number(json?.retry_after || (attempt + 1)));
