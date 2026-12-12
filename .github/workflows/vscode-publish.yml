@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   package-and-publish:
@@ -20,10 +21,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: Run VS Code Extension Unit & Quick-Fix Tests
         working-directory: packages/vscode-extension
@@ -43,16 +44,21 @@ jobs:
           name: dexmond-security-vsix
           path: packages/vscode-extension/*.vsix
 
-      - name: Publish to VS Code Marketplace (on vscode-v* tag when VSCE_PAT is set)
-        if: startsWith(github.ref, 'refs/tags/vscode-v') && env.VSCE_PAT != ''
+      - name: Publish to VS Code Marketplace (OIDC Trusted Publishing or VSCE_PAT on vscode-v* tag)
+        if: startsWith(github.ref, 'refs/tags/vscode-v')
         working-directory: packages/vscode-extension
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        run: npx -y @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT"
+        run: |
+          if [ -n "$VSCE_PAT" ]; then
+            npx -y @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT" --skip-duplicate
+          else
+            npx -y @vscode/vsce publish --packagePath *.vsix --oidc --skip-duplicate
+          fi
 
       - name: Publish to OpenVSX for Cursor & Windsurf (on vscode-v* tag when OVSX_PAT is set)
         if: startsWith(github.ref, 'refs/tags/vscode-v') && env.OVSX_PAT != ''
         working-directory: packages/vscode-extension
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx -y ovsx publish *.vsix -p "$OVSX_PAT"
+        run: npx -y ovsx publish *.vsix -p "$OVSX_PAT" --skip-duplicate
