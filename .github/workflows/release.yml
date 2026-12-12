@@ -66,7 +66,7 @@ jobs:
           if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
             echo "Skipping ${PKG_NAME}@${PKG_VER}: already published on npm."
           else
-            npm publish --provenance --access public
+            npm publish --provenance --access public --loglevel verbose
           fi
       - name: Publish @dexmond/mcp-server with npm provenance
         working-directory: packages/mcp-server
