@@ -1,0 +1,59 @@
+name: 'Dexmond APK Security Gate'
+description: '2-second pure-memory Android, Flutter & React Native APK release security gate with SARIF 2.1.0 output and ML-DSA-65 receipts.'
+author: 'Dexmond Technologies Ltd'
+branding:
+  icon: 'shield'
+  color: 'green'
+inputs:
+  apk_path:
+    description: 'Workspace-relative path to the built .apk file (e.g. app/build/outputs/apk/release/app-release.apk)'
+    required: true
+  api_key:
+    description: 'Dexmond API key (dx_live_...) for full hosted B-13 inspection + DataGuardian DLP secret scan + ML-DSA-65 receipts. Leave blank for offline local demo_mode.'
+    required: false
+    default: ''
+  api_url:
+    description: 'Dexmond Unified API base URL (default: https://api.dexmond.com)'
+    required: false
+    default: 'https://api.dexmond.com'
+  fail_on:
+    description: 'Fail workflow when any finding has severity >= critical|high|medium|low|none (default: high)'
+    required: false
+    default: 'high'
+  sarif_output:
+    description: 'Workspace-relative output path for SARIF 2.1.0 report (upload via github/codeql-action/upload-sarif@v3)'
+    required: false
+    default: 'dexmond-apk-gate.sarif'
+  sign_receipt:
+    description: 'Request a FIPS-204 ML-DSA-65 + Ed25519 compliance proof receipt when calling hosted B-13 API (true|false)'
+    required: false
+    default: 'true'
+outputs:
+  risk_score:
+    description: 'Computed APK security risk score (0-100)'
+    value: ${{ steps.apk_gate.outputs.risk_score }}
+  verdict:
+    description: 'Security verdict (LOW_RISK | MODERATE_RISK | HIGH_RISK | CRITICAL_RISK)'
+    value: ${{ steps.apk_gate.outputs.verdict }}
+  findings_count:
+    description: 'Total findings detected'
+    value: ${{ steps.apk_gate.outputs.findings_count }}
+  sha256:
+    description: 'SHA-256 hash of the scanned APK binary'
+    value: ${{ steps.apk_gate.outputs.sha256 }}
+  sarif_file:
+    description: 'Workspace path to generated SARIF 2.1.0 report'
+    value: ${{ steps.apk_gate.outputs.sarif_file }}
+runs:
+  using: 'composite'
+  steps:
+    - id: apk_gate
+      shell: bash
+      env:
+        APK_GATE_PATH: ${{ inputs.apk_path }}
+        APK_GATE_API_KEY: ${{ inputs.api_key }}
+        APK_GATE_API_URL: ${{ inputs.api_url }}
+        APK_GATE_FAIL_ON: ${{ inputs.fail_on }}
+        APK_GATE_SARIF_OUTPUT: ${{ inputs.sarif_output }}
+        APK_GATE_SIGN_RECEIPT: ${{ inputs.sign_receipt }}
+      run: node "${{ github.action_path }}/run.mjs"
