@@ -86,6 +86,7 @@ jobs:
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
+          OVSX_PAT=$(printf '%s' "$OVSX_PAT" | tr -d '[:space:]')
           if [ -z "$OVSX_PAT" ]; then
             echo "OVSX_PAT secret not set — skipping OpenVSX publish."
             exit 0
