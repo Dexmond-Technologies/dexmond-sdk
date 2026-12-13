@@ -199,6 +199,47 @@ export function compileLocalGraph({ terraform_hcl = '', kubernetes_yaml = '' }) 
           addNode('internet', 'external', { entry_point: true });
           addEdge({ from: 'internet', to: s3Node, relation: 'public_s3_bucket_exposure', risk: 9.5, remediation_cost: 1, control: `Enable S3 Block Public Access on ${s3Node}` });
         }
+      } else if (type === 'azurerm_storage_account') {
+        const stNode = `azure:storage:${name}`;
+        addNode(stNode, 'storage', { crown_jewel: true });
+        if (/\ballow_nested_items_to_be_public\s*=\s*true\b/.test(body) || /\ballow_blob_public_access\s*=\s*true\b/.test(body)) {
+          addNode('internet', 'external', { entry_point: true });
+          addEdge({ from: 'internet', to: stNode, relation: 'azure_public_storage_exposure', risk: 9.5, remediation_cost: 1, control: `Set allow_nested_items_to_be_public = false on ${type}.${name}` });
+        }
+      } else if (['azurerm_mssql_server', 'azurerm_postgresql_flexible_server', 'azurerm_mssql_firewall_rule'].includes(type)) {
+        const dbNode = `azure:db:${name}`;
+        addNode(dbNode, 'database', { crown_jewel: true });
+        if (/\bpublic_network_access_enabled\s*=\s*true\b/.test(body) || (/\bstart_ip_address\s*=\s*["']0\.0\.0\.0["']/.test(body) && /\bend_ip_address\s*=\s*["'](?:255\.255\.255\.255|0\.0\.0\.0)["']/.test(body))) {
+          addNode('internet', 'external', { entry_point: true });
+          addEdge({ from: 'internet', to: dbNode, relation: 'azure_public_database_exposure', risk: 10, remediation_cost: 1, control: `Disable public_network_access_enabled on ${type}.${name}` });
+        }
+      } else if (type === 'azurerm_role_assignment' && /\brole_definition_name\s*=\s*["'](?:Owner|Contributor|User Access Administrator)["']/i.test(body)) {
+        const pNode = `azure:principal:${name}`;
+        addNode(pNode, 'iam_role', { entry_point: true });
+        addNode('azure:crown_jewel_subscription', 'crown_jewel', { crown_jewel: true });
+        addEdge({ from: pNode, to: 'azure:crown_jewel_subscription', relation: 'azure_privileged_rbac_assignment', risk: 9.5, remediation_cost: 2, control: `Replace Owner/Contributor role on ${type}.${name} with least-privilege scoped role` });
+      } else if (type === 'google_storage_bucket_iam_binding' || type === 'google_storage_bucket_iam_member') {
+        const bm = body.match(/\bbucket\s*=\s*(?:google_storage_bucket\.([a-zA-Z0-9_-]+)\.name|["']([a-zA-Z0-9_.-]+)["'])/);
+        const bName = bm ? (bm[1] || bm[2]) : name;
+        const gcsNode = `gcp:gcs:${bName}`;
+        addNode(gcsNode, 'storage', { crown_jewel: true });
+        if (/["'](?:allUsers|allAuthenticatedUsers)["']/.test(body)) {
+          addNode('internet', 'external', { entry_point: true });
+          addEdge({ from: 'internet', to: gcsNode, relation: 'gcp_public_gcs_bucket', risk: 9.5, remediation_cost: 1, control: `Remove allUsers/allAuthenticatedUsers from ${type}.${name} on bucket ${bName}` });
+        }
+      } else if (type === 'google_sql_database_instance') {
+        const sqlNode = `gcp:cloudsql:${name}`;
+        addNode(sqlNode, 'database', { crown_jewel: true });
+        if (/\bipv4_enabled\s*=\s*true\b/.test(body) && /["']0\.0\.0\.0\/0["']/.test(body)) {
+          addNode('internet', 'external', { entry_point: true });
+          addEdge({ from: 'internet', to: sqlNode, relation: 'gcp_public_cloudsql_instance', risk: 10, remediation_cost: 1, control: `Disable ipv4_enabled or remove 0.0.0.0/0 authorized_networks on ${type}.${name}` });
+        }
+      } else if ((type === 'google_project_iam_member' || type === 'google_project_iam_binding') && /\brole\s*=\s*["']roles\/(?:owner|editor|iam\.securityAdmin)["']/i.test(body)) {
+        const isPub = /["'](?:allUsers|allAuthenticatedUsers)["']/.test(body);
+        const src = isPub ? 'internet' : `gcp:principal:${name}`;
+        addNode(src, isPub ? 'external' : 'iam_role', { entry_point: true });
+        addNode('gcp:crown_jewel_project', 'crown_jewel', { crown_jewel: true });
+        addEdge({ from: src, to: 'gcp:crown_jewel_project', relation: 'gcp_privileged_iam_binding', risk: 10, remediation_cost: 1, control: `Replace primitive roles/owner or roles/editor on ${type}.${name} with least-privilege IAM role` });
       }
     }
   }
