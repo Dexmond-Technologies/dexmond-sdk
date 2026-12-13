@@ -9,9 +9,14 @@ on:
     tags:
       - 'vscode-v*'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish to VS Code Marketplace / OpenVSX (false = dry-run verify & package)"
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
   id-token: write
 
 jobs:
@@ -21,44 +26,83 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 
-      - name: Set up Node.js 22
+      - name: Set up Node.js 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
-          node-version: '22'
+          node-version: '24'
 
-      - name: Run VS Code Extension Unit & Quick-Fix Tests
-        working-directory: packages/vscode-extension
+      - name: Verify Zero-Runtime-Dependency Invariant, Syntax, Tests & TypeScript Contracts
         run: |
-          node --check extension.js
-          node test.mjs
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("packages/vscode-extension/package.json", "utf8"));
+            const deps = Object.keys(pkg.dependencies || {});
+            if (deps.length > 0) throw new Error(`Zero-dependency violation: ${deps.join(", ")}`);
+            if (pkg.publisher !== "dexmond-technologies") throw new Error(`Unexpected publisher: ${pkg.publisher}`);
+            console.log(`Manifest verified: ${pkg.publisher}.${pkg.name}@${pkg.version} (0 runtime deps)`);
+          '
+          node --check packages/vscode-extension/extension.js
+          node --check packages/vscode-extension/lib/contracts.js
+          node --check packages/vscode-extension/lib/cloudcut.js
+          node --check packages/vscode-extension/lib/quickfix.js
+          node --check packages/vscode-extension/lib/analyzers.js
+          node packages/vscode-extension/test.mjs
+          npx --yes --package=typescript@5.8.3 tsc -p tsconfig.typecheck.json --noEmit
 
-      - name: Package .vsix with @vscode/vsce
+      - name: Package .vsix & Generate SHA-256 Digest
         working-directory: packages/vscode-extension
         run: |
           npx -y @vscode/vsce package --no-dependencies
-          ls -lh *.vsix
+          VSIX=$(ls -1 dexmond-security-*.vsix | head -n 1)
+          sha256sum "$VSIX" > "${VSIX}.sha256"
+          sha256sum -c "${VSIX}.sha256"
+          ls -lh "$VSIX" "${VSIX}.sha256"
+          cat "${VSIX}.sha256"
 
-      - name: Upload .vsix build artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - name: Upload .vsix & SHA-256 build artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: dexmond-security-vsix
-          path: packages/vscode-extension/*.vsix
+          path: |
+            packages/vscode-extension/*.vsix
+            packages/vscode-extension/*.vsix.sha256
 
-      - name: Publish to VS Code Marketplace (OIDC Trusted Publishing or VSCE_PAT on vscode-v* tag)
-        if: startsWith(github.ref, 'refs/tags/vscode-v')
+      - name: Publish to VS Code Marketplace (OIDC Trusted Publishing or VSCE_PAT)
+        if: startsWith(github.ref, 'refs/tags/vscode-v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         working-directory: packages/vscode-extension
         env:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
+          VSIX=$(ls -1 dexmond-security-*.vsix | head -n 1)
           if [ -n "$VSCE_PAT" ]; then
-            npx -y @vscode/vsce publish --packagePath *.vsix -p "$VSCE_PAT" --skip-duplicate
+            npx -y @vscode/vsce publish --packagePath "$VSIX" -p "$VSCE_PAT" --skip-duplicate
           else
-            npx -y @vscode/vsce publish --packagePath *.vsix --oidc --skip-duplicate
+            npx -y @vscode/vsce publish --packagePath "$VSIX" --oidc --skip-duplicate
           fi
 
-      - name: Publish to OpenVSX for Cursor & Windsurf (on vscode-v* tag when OVSX_PAT is set)
-        if: startsWith(github.ref, 'refs/tags/vscode-v') && env.OVSX_PAT != ''
+      - name: Publish to OpenVSX for Cursor & Windsurf (when OVSX_PAT is configured)
+        if: (startsWith(github.ref, 'refs/tags/vscode-v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && env.OVSX_PAT != ''
         working-directory: packages/vscode-extension
         env:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        run: npx -y ovsx publish *.vsix -p "$OVSX_PAT" --skip-duplicate
+        run: |
+          VSIX=$(ls -1 dexmond-security-*.vsix | head -n 1)
+          npx -y ovsx publish "$VSIX" -p "$OVSX_PAT" --skip-duplicate
+
+      - name: Publish GitHub Release with Verified .vsix & SHA-256 Checksum
+        if: startsWith(github.ref, 'refs/tags/vscode-v')
+        working-directory: packages/vscode-extension
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VSIX=$(ls -1 dexmond-security-*.vsix | head -n 1)
+          SHA=$(awk '{print $1}' "${VSIX}.sha256")
+          NOTES="Dexmond Security Gate (${TAG}) for VS Code, Cursor & Windsurf.\n\n- Zero runtime dependencies\n- SHA-256 (\`${VSIX}\`): \`${SHA}\`\n- Marketplace: https://marketplace.visualstudio.com/items?itemName=dexmond-technologies.dexmond-security"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$VSIX" "${VSIX}.sha256" --clobber
+          else
+            printf '%b\n' "$NOTES" | gh release create "$TAG" "$VSIX" "${VSIX}.sha256" \
+              --title "Dexmond Security Gate ${TAG}" \
+              --notes-file -
+          fi

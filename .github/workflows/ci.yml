@@ -103,19 +103,21 @@ jobs:
       - name: Verify VS Code / Cursor Extension (packages/vscode-extension)
         run: |
           node --check packages/vscode-extension/extension.js
+          node --check packages/vscode-extension/lib/contracts.js
+          node --check packages/vscode-extension/lib/cloudcut.js
+          node --check packages/vscode-extension/lib/quickfix.js
+          node --check packages/vscode-extension/lib/analyzers.js
           node packages/vscode-extension/test.mjs
 
-      - name: Verify actions/dexmond-gate & RLSGuard Auto-Fix Patch Engine
-        working-directory: actions/dexmond-gate
+      - name: Verify actions/dexmond-gate, mcp-audit-gate, apk-gate & cloudcut-gate
         run: |
-          node --check run.mjs
-          node --check rls_autofix.mjs
-          node test_rls_autofix.mjs
-
-      - name: Verify actions/mcp-audit-gate (Zero-Dependency MCP CI Gate, SARIF 2.1.0 & PR Upsert)
-        run: |
+          (cd actions/dexmond-gate && node --check run.mjs && node --check rls_autofix.mjs && node test_rls_autofix.mjs)
           node --check actions/mcp-audit-gate/run.mjs
           node actions/mcp-audit-gate/test.mjs
+          node --check actions/apk-gate/run.mjs
+          node actions/apk-gate/test.mjs
+          node --check actions/cloudcut-gate/run.mjs
+          node actions/cloudcut-gate/test.mjs
 
       - name: Build & Verify Python SDK, CLI, URL-Guard, Middleware & LLM Adapters (dexmond-sdk)
         run: |

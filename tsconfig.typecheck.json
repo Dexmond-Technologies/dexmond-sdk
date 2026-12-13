@@ -13,6 +13,7 @@
     "packages/sdk/*.d.ts",
     "packages/mcp-audit/index.d.ts",
     "packages/mcp-server/index.d.ts",
-    "packages/edge-bridge/index.d.ts"
+    "packages/edge-bridge/index.d.ts",
+    "packages/vscode-extension/index.d.ts"
   ]
 }

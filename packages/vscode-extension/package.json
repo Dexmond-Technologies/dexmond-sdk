@@ -1,12 +1,12 @@
 {
   "name": "dexmond-security",
-  "displayName": "Dexmond Security Gate (RLSGuard, DLP, CWE & MCP Audit)",
-  "description": "Zero-dependency VS Code, Cursor & Windsurf security scanner with 1-click Supabase/PostgreSQL RLS Quick Fixes, 62-detector DLP secrets, 17-CWE review, and MCP 2025-06-18 tool-poisoning audit.",
-  "version": "1.1.0",
+  "displayName": "Dexmond Security Gate (RLSGuard, DLP, CWE, MCP & CloudCut)",
+  "description": "Zero-dependency VS Code, Cursor & Windsurf security gate: 1-click Supabase/PostgreSQL RLS & CloudCut Terraform/K8s Quick Fixes, 62-detector DLP, 17-CWE review, MCP 2025-06-18 audit, and SARIF 2.1.0 export.",
+  "version": "1.2.0",
   "publisher": "dexmond-technologies",
   "icon": "icon.png",
   "galleryBanner": {
-    "color": "#0A101C",
+    "color": "#05070D",
     "theme": "dark"
   },
   "qna": "marketplace",
@@ -29,14 +29,22 @@
     "rls",
     "cwe",
     "mcp",
+    "terraform",
+    "kubernetes",
+    "cloudcut",
+    "sarif",
     "cursor",
     "windsurf",
     "dexmond"
   ],
   "main": "./extension.js",
+  "types": "./index.d.ts",
   "activationEvents": [
     "onCommand:dexmond.scanFile",
     "onCommand:dexmond.scanWorkspace",
+    "onCommand:dexmond.exportSarif",
+    "onCommand:dexmond.selfDiagnose",
+    "onCommand:dexmond.showCapabilities",
     "onStartupFinished"
   ],
   "contributes": {
@@ -48,6 +56,18 @@
       {
         "command": "dexmond.scanWorkspace",
         "title": "Dexmond: Scan Workspace"
+      },
+      {
+        "command": "dexmond.exportSarif",
+        "title": "Dexmond: Export SARIF 2.1.0 Report"
+      },
+      {
+        "command": "dexmond.selfDiagnose",
+        "title": "Dexmond: Self-Diagnose"
+      },
+      {
+        "command": "dexmond.showCapabilities",
+        "title": "Dexmond: Show AI/Agent Capabilities (JSON)"
       }
     ],
     "configuration": {
@@ -61,7 +81,7 @@
         "dexmond.apiBase": {
           "type": "string",
           "default": "https://dexmond.com",
-          "description": "Dexmond API base URL."
+          "description": "Dexmond API base URL (HTTPS required; HTTP permitted only for loopback 127.0.0.1/localhost)."
         },
         "dexmond.demoMode": {
           "type": "boolean",
@@ -82,6 +102,11 @@
           "type": "boolean",
           "default": true,
           "description": "Enable MCP 2025-06-18 tool-poisoning and annotation audits (shield.mcp_audit) on MCP JSON manifests."
+        },
+        "dexmond.enableCloudCut": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable local zero-dependency CloudCut attack-path analysis (Terraform AWS/Azure/GCP & Kubernetes YAML) with 1-click Quick Fixes."
         },
         "dexmond.maxWorkspaceFiles": {
           "type": "number",

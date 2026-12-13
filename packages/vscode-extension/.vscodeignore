@@ -1,5 +1,6 @@
 test.mjs
 *.vsix
+*.sha256
 *.log
 .DS_Store
 node_modules/**
