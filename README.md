@@ -2,6 +2,7 @@
 
 [![GitHub Marketplace](https://img.shields.io/badge/Marketplace-Dexmond%20Security%20Gate-blue?logo=github)](https://github.com/marketplace/actions/dexmond-security-gate)
 [![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-com.dexmond%2Fdexmond--mcp-00f0ff)](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond)
+[![Dexmond MCP Security: Grade A (100/100)](https://api.dexmond.com/v1/mcp/badge.svg?token=eyJ2IjoxLCJzIjoiZGV4bW9uZC11bmlmaWVkLW1jcCIsInZlciI6IjEuNC4wLWNvbW1lcmNpYWwiLCJnIjoiQSIsInNjIjoxMDAsInRjIjoyNSwiZmMiOjAsInZkIjoicGFzcyIsImgiOiIzYzZhOGJlODRjMTNmYTAxIiwiaWF0IjoxNzk3MTI4MTkyfQ.PyC2RRfavpXFVyMwhfmtwDVY3xx9jPRSsS0kf1C3hBI)](https://dexmond.com/rlsguard.html)
 [![npm @dexmond/sdk](https://img.shields.io/npm/v/@dexmond/sdk?label=%40dexmond%2Fsdk&color=00b8cc)](https://www.npmjs.com/package/@dexmond/sdk)
 [![npm @dexmond/mcp-server](https://img.shields.io/npm/v/@dexmond/mcp-server?label=%40dexmond%2Fmcp-server&color=00b8cc)](https://www.npmjs.com/package/@dexmond/mcp-server)
 [![PyPI dexmond-sdk](https://img.shields.io/pypi/v/dexmond-sdk?label=dexmond-sdk&color=10d98b)](https://pypi.org/project/dexmond-sdk/)
