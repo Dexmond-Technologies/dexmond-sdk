@@ -81,7 +81,7 @@ Invoke-RestMethod -Method Post -Uri "https://dexmond.com/api/demo.php" -ContentT
 
 Before installing `@dexmond/mcp-server`, you can inspect all 34 tool schemas, prompts, and resources:
 
-- Browse server metadata and quality checks on the [Glama MCP Server Directory](https://glama.ai/mcp/servers).
+- Browse server metadata and quality checks on the [Dexmond Verified Listing on Glama](https://glama.ai/mcp/servers/Dexmond-Technologies/dexmond-sdk).
 - Test tools interactively using [MCP Inspector on Glama](https://glama.ai/mcp/inspector) or run locally with `npx @modelcontextprotocol/inspector npx -y @dexmond/mcp-server`.
 
 ### Reusable GitHub Action (`dexmond-gate-action`)
@@ -98,6 +98,38 @@ jobs:
           api_key: ${{ secrets.DEXMOND_API_KEY }}
           scan_paths: "sql,src"
           fail_on_findings: "true"
+```
+
+### EU Sovereign Runtime AI & MCP Proxy (`v3.7.0`, AWS `eu-north-1`)
+```js
+import { DexmondUnifiedClient } from '@dexmond/sdk/unified';
+
+const unified = new DexmondUnifiedClient({ apiKey: process.env.DEXMOND_API_KEY });
+
+// Streaming zero-leak EU AI proxy (OWASP LLM01 pre-gate + split-chunk SSE PII restore)
+for await (const ev of unified.shieldChatStream({
+  providerApiKey: process.env.OPENAI_API_KEY,
+  model: 'gpt-4o-mini',
+  blockPromptInjection: true,
+  messages: [{ role: 'user', content: 'Summarize invoice for IE29AIBK93115212345678' }],
+})) {
+  process.stdout.write(ev.choices?.[0]?.delta?.content || '');
+}
+
+// Transparent EU MCP Security Gateway (SSRF-safe + mcp-lock.json rug-pull pinning + DLP)
+const mcp = await unified.shieldMcp({
+  upstreamUrl: 'https://mcp.example.eu/mcp',
+  policy: { block_destructive: true, redact_pii: true },
+  rpc: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+});
+```
+
+### MCP Supply-Chain Audit GitHub Action (`mcp-audit-action`)
+```yaml
+- uses: Dexmond-Technologies/mcp-audit-action@v1
+  with:
+    verify-lock: mcp-lock.json
+    sarif-output: mcp-audit.sarif
 ```
 
 ## License

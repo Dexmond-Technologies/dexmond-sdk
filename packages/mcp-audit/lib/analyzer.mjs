@@ -498,7 +498,7 @@ export function computeTrustScore(findings) {
   return { score, grade };
 }
 
-export function buildSarifReport(findings, version = '1.0.0') {
+export function buildSarifReport(findings, version = '1.1.1') {
   const rulesMap = new Map();
   const results = [];
   for (const f of findings) {

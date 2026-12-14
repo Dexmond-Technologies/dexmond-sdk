@@ -192,7 +192,7 @@ export function probeStdioMcpServer(cmdLine, options = {}) {
       params: {
         protocolVersion: '2025-06-18',
         capabilities: {},
-        clientInfo: { name: 'dexmond-mcp-audit', version: '1.0.0' },
+        clientInfo: { name: 'dexmond-mcp-audit', version: '1.1.1' },
       },
     }) + '\n');
   });
