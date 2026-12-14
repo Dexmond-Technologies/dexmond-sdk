@@ -35,5 +35,30 @@ sql = client.call("sqlalpha", "audit", {"sql": "CREATE TABLE public.orders (id u
 print(guard, dlp, sql)
 ```
 
+## EU Sovereign Runtime AI & MCP Proxy (`v3.7.0`)
+
+```python
+import os
+from dexmond.unified import DexmondUnifiedClient
+
+unified = DexmondUnifiedClient(api_key=os.environ["DEXMOND_API_KEY"])
+
+# 1. Streaming zero-leak EU AI proxy (AWS eu-north-1, OWASP LLM01 pre-gate + split-chunk SSE PII restore)
+for chunk in unified.shield_chat_stream(
+    provider_api_key=os.environ["OPENAI_API_KEY"],
+    model="gpt-4o-mini",
+    block_prompt_injection=True,
+    messages=[{"role": "user", "content": "Summarize invoice for IE29AIBK93115212345678"}],
+):
+    print(chunk.get("choices", [{}])[0].get("delta", {}).get("content", ""), end="", flush=True)
+
+# 2. Transparent EU MCP Security Gateway (SSRF-safe + mcp-lock.json rug-pull pinning + bidirectional DLP)
+mcp = unified.shield_mcp(
+    upstream_url="https://mcp.example.eu/mcp",
+    policy={"block_destructive": True, "redact_pii": True},
+    rpc={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+)
+```
+
 ## License
 MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)

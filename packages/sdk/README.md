@@ -35,5 +35,30 @@ console.log({ guard, dlp, sql });
 - **Agent SQL-Alpha & Agent Law:** SQL injection & PostgreSQL `ENABLE`/`FORCE RLS` auditor; negation-aware EU GDPR, Irish CRA 2022 & EU AI Act Art. 5 / Annex III engineering screener.
 - **Android ProLab, CypherNight Crypto, Sentinel Policy Compiler, Project Elysium Orbital Decay, Orbital/Global Risk Intel, Zero-Leak Sovereign AI.**
 
+## EU Sovereign Runtime AI & MCP Proxy (`v3.7.0`)
+
+```js
+import { DexmondUnifiedClient } from '@dexmond/sdk/unified';
+
+const unified = new DexmondUnifiedClient({ apiKey: process.env.DEXMOND_API_KEY });
+
+// 1. Streaming zero-leak EU AI proxy (AWS eu-north-1, OWASP LLM01 pre-gate + split-chunk SSE PII restore)
+for await (const event of unified.shieldChatStream({
+  providerApiKey: process.env.OPENAI_API_KEY,
+  model: 'gpt-4o-mini',
+  blockPromptInjection: true,
+  messages: [{ role: 'user', content: 'Summarize invoice for IE29AIBK93115212345678' }],
+})) {
+  process.stdout.write(event.choices?.[0]?.delta?.content || '');
+}
+
+// 2. Transparent EU MCP Security Gateway (SSRF-safe + mcp-lock.json rug-pull pinning + bidirectional DLP)
+const mcp = await unified.shieldMcp({
+  upstreamUrl: 'https://mcp.example.eu/mcp',
+  policy: { block_destructive: true, redact_pii: true },
+  rpc: { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+});
+```
+
 ## License
 MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)

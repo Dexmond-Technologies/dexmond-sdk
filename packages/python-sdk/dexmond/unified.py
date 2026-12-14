@@ -17,7 +17,7 @@ from .errors import DexmondAPIError
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
 VALID_TOOL_FORMATS = frozenset({"openai", "claude", "gemini", "mcp"})
-_USER_AGENT = "dexmond-sdk-python/3.5.0"
+_USER_AGENT = "dexmond-sdk-python/3.7.0"
 
 
 def _build_query(params: Dict[str, Optional[str]]) -> str:
