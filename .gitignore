@@ -6,3 +6,9 @@ __pycache__/
 *.pyc
 *.tgz
 .env
+.env.*
+*.key
+*.pem
+*.p12
+*.jks
+*.age
