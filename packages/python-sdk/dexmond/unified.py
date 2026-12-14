@@ -703,7 +703,7 @@ class DexmondUnifiedClient:
             {
                 "protocolVersion": protocol_version,
                 "capabilities": {},
-                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.6.3"},
+                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.7.0"},
             },
             require_auth=False,
             protocol_version=protocol_version,
@@ -737,6 +737,141 @@ class DexmondUnifiedClient:
             raise DexmondAPIError(str(sc.get("message") or code or f"MCP tool {name} returned error"), status=status, payload=result)
         sc = result.get("structuredContent")
         return sc if isinstance(sc, dict) else result
+
+    def shield_chat(
+        self,
+        model: str,
+        messages: List[Dict[str, Any]],
+        *,
+        provider: Optional[str] = None,
+        provider_key: str = "",
+        block_prompt_injection: bool = True,
+        block_secrets: bool = False,
+        restore_pii: bool = True,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        custom_patterns: Optional[List[Dict[str, str]]] = None,
+    ) -> Dict[str, Any]:
+        """Call EU Sovereign Zero-Retention AI Shield Proxy (`POST /v1/shield/chat/completions`)."""
+        body: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "block_prompt_injection": bool(block_prompt_injection),
+            "block_secrets": bool(block_secrets),
+            "restore_pii": bool(restore_pii),
+            "sign_receipt": bool(sign_receipt),
+            "dry_run": bool(dry_run),
+        }
+        if provider:
+            body["provider"] = provider
+        if max_tokens is not None:
+            body["max_tokens"] = int(max_tokens)
+        if temperature is not None:
+            body["temperature"] = float(temperature)
+        if custom_patterns is not None:
+            body["custom_patterns"] = custom_patterns
+        extra_headers = {"X-Provider-Key": provider_key} if provider_key else None
+        return self._request("POST", f"{self.base_url}/v1/shield/chat/completions", body=body, extra_headers=extra_headers)
+
+    def shield_chat_stream(
+        self,
+        model: str,
+        messages: List[Dict[str, Any]],
+        *,
+        provider: Optional[str] = None,
+        provider_key: str = "",
+        block_prompt_injection: bool = True,
+        block_secrets: bool = False,
+        restore_pii: bool = True,
+        sign_receipt: bool = False,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+        custom_patterns: Optional[List[Dict[str, str]]] = None,
+    ):
+        """Stream SSE chunks from EU Sovereign AI Shield Proxy (`POST /v1/shield/chat/completions`, `stream=True`)."""
+        if not self.api_key:
+            raise DexmondAPIError("Missing Dexmond API key. Set DEXMOND_API_KEY or pass api_key.", status=401)
+        body: Dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "stream": True,
+            "block_prompt_injection": bool(block_prompt_injection),
+            "block_secrets": bool(block_secrets),
+            "restore_pii": bool(restore_pii),
+            "sign_receipt": bool(sign_receipt),
+        }
+        if provider:
+            body["provider"] = provider
+        if max_tokens is not None:
+            body["max_tokens"] = int(max_tokens)
+        if temperature is not None:
+            body["temperature"] = float(temperature)
+        if custom_patterns is not None:
+            body["custom_patterns"] = custom_patterns
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+            "User-Agent": _USER_AGENT,
+            "X-Dexmond-Key": self.api_key,
+            "X-API-Key": self.api_key,
+        }
+        if provider_key:
+            headers["X-Provider-Key"] = provider_key
+        validated_url = _validate_http_url(f"{self.base_url}/v1/shield/chat/completions")
+        req = urllib.request.Request(validated_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        return
+                    if data:
+                        try:
+                            yield json.loads(data)
+                        except Exception:
+                            continue
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = None
+            msg = (parsed.get("message") or parsed.get("error")) if isinstance(parsed, dict) else f"Dexmond Shield Stream HTTP {exc.code}"
+            raise DexmondAPIError(str(msg), status=exc.code, payload=parsed or raw) from exc
+
+    def shield_mcp(
+        self,
+        upstream_url: str,
+        rpc: Dict[str, Any],
+        *,
+        lockfile: Optional[Dict[str, Any]] = None,
+        policy: Optional[Dict[str, Any]] = None,
+        sign_receipt: bool = False,
+        alert_email: Optional[str] = None,
+        upstream_authorization: str = "",
+        upstream_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Proxy an MCP JSON-RPC 2.0 request through the EU Sovereign MCP Security Gateway (`POST /v1/shield/mcp`)."""
+        body: Dict[str, Any] = {
+            "upstream_url": upstream_url,
+            "rpc": rpc,
+            "sign_receipt": bool(sign_receipt),
+        }
+        if lockfile is not None:
+            body["lockfile"] = lockfile
+        if policy is not None:
+            body["policy"] = policy
+        if alert_email:
+            body["alert_email"] = alert_email
+        if upstream_headers:
+            body["upstream_headers"] = upstream_headers
+        extra_headers = {"X-Upstream-Authorization": upstream_authorization} if upstream_authorization else None
+        return self._request("POST", f"{self.base_url}/v1/shield/mcp", body=body, extra_headers=extra_headers)
 
     def _request(
         self,

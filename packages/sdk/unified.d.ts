@@ -190,6 +190,46 @@ export class DexmondUnifiedClient {
     args?: Record<string, unknown>,
     opts?: { signReceipt?: boolean }
   ): Promise<T>;
+
+  shieldChat(opts: {
+    model: string;
+    messages: Array<Record<string, unknown>>;
+    provider?: 'openai' | 'anthropic' | 'gemini' | 'xai';
+    providerKey?: string;
+    blockPromptInjection?: boolean;
+    blockSecrets?: boolean;
+    restorePii?: boolean;
+    signReceipt?: boolean;
+    dryRun?: boolean;
+    maxTokens?: number;
+    temperature?: number;
+    customPatterns?: Array<{ label: string; pattern: string }>;
+  }): Promise<Record<string, unknown>>;
+
+  shieldChatStream(opts: {
+    model: string;
+    messages: Array<Record<string, unknown>>;
+    provider?: 'openai' | 'gemini' | 'xai';
+    providerKey?: string;
+    blockPromptInjection?: boolean;
+    blockSecrets?: boolean;
+    restorePii?: boolean;
+    signReceipt?: boolean;
+    maxTokens?: number;
+    temperature?: number;
+    customPatterns?: Array<{ label: string; pattern: string }>;
+  }): AsyncGenerator<Record<string, unknown>, void, unknown>;
+
+  shieldMcp(opts: {
+    upstreamUrl: string;
+    rpc: Record<string, unknown>;
+    lockfile?: Record<string, unknown>;
+    policy?: Record<string, unknown>;
+    signReceipt?: boolean;
+    alertEmail?: string;
+    upstreamAuthorization?: string;
+    upstreamHeaders?: Record<string, string>;
+  }): Promise<Record<string, unknown>>;
 }
 
 export default DexmondUnifiedClient;
