@@ -591,7 +591,7 @@ export class DexmondUnifiedClient {
   }
 
   /** Perform an unauthenticated MCP `initialize` handshake against `POST /mcp`. */
-  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.6.3' }, protocolVersion = '2025-06-18') {
+  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.7.0' }, protocolVersion = '2025-06-18') {
     return this.mcpRequest('initialize', { protocolVersion, capabilities: {}, clientInfo }, { requireAuth: false, protocolVersion });
   }
 
@@ -617,6 +617,182 @@ export class DexmondUnifiedClient {
       });
     }
     return result?.structuredContent ?? result;
+  }
+
+  /**
+   * EU Sovereign Zero-Retention AI Shield Proxy (`POST /v1/shield/chat/completions`, JSON mode).
+   * Auto-infers provider from model (`gpt-*`, `claude-*`, `gemini-*`, `grok-*`), redacts EU PII/secrets
+   * before upstream BYOK transmission, blocks OWASP LLM01 prompt injections when enabled, and restores PII on return.
+   */
+  async shieldChat({
+    model,
+    messages,
+    provider,
+    providerKey = '',
+    blockPromptInjection = true,
+    blockSecrets = false,
+    restorePii = true,
+    signReceipt = false,
+    dryRun = false,
+    maxTokens,
+    temperature,
+    customPatterns,
+  } = {}) {
+    const payload = {
+      model,
+      messages,
+      ...(provider ? { provider } : {}),
+      block_prompt_injection: Boolean(blockPromptInjection),
+      block_secrets: Boolean(blockSecrets),
+      restore_pii: restorePii !== false,
+      sign_receipt: Boolean(signReceipt),
+      dry_run: Boolean(dryRun),
+      ...(Number.isInteger(maxTokens) ? { max_tokens: maxTokens } : {}),
+      ...(typeof temperature === 'number' ? { temperature } : {}),
+      ...(Array.isArray(customPatterns) ? { custom_patterns: customPatterns } : {}),
+    };
+    const headers = providerKey ? { 'X-Provider-Key': String(providerKey) } : {};
+    return this._fetchJson(`${this.baseUrl}/v1/shield/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /**
+   * EU Sovereign Streaming SSE AI Shield Proxy (`POST /v1/shield/chat/completions`, `stream: true`).
+   * Yields parsed OpenAI-compatible SSE chunk objects with PII placeholders deterministically
+   * rehydrated across chunk boundaries in AWS `eu-north-1`.
+   */
+  async *shieldChatStream({
+    model,
+    messages,
+    provider,
+    providerKey = '',
+    blockPromptInjection = true,
+    blockSecrets = false,
+    restorePii = true,
+    signReceipt = false,
+    maxTokens,
+    temperature,
+    customPatterns,
+  } = {}) {
+    if (!this.apiKey) {
+      throw new DexmondError('Missing Dexmond API key. Set DEXMOND_API_KEY or pass { apiKey }.', {
+        status: 401,
+        code: 'missing_api_key',
+      });
+    }
+    const payload = {
+      model,
+      messages,
+      stream: true,
+      ...(provider ? { provider } : {}),
+      block_prompt_injection: Boolean(blockPromptInjection),
+      block_secrets: Boolean(blockSecrets),
+      restore_pii: restorePii !== false,
+      sign_receipt: Boolean(signReceipt),
+      ...(Number.isInteger(maxTokens) ? { max_tokens: maxTokens } : {}),
+      ...(typeof temperature === 'number' ? { temperature } : {}),
+      ...(Array.isArray(customPatterns) ? { custom_patterns: customPatterns } : {}),
+    };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
+    let res;
+    try {
+      res = await fetch(`${this.baseUrl}/v1/shield/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+          'X-Dexmond-Key': this.apiKey,
+          'X-API-Key': this.apiKey,
+          ...(providerKey ? { 'X-Provider-Key': String(providerKey) } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+      });
+    } catch (err) {
+      clearTimeout(timer);
+      throw err;
+    }
+
+    if (!res.ok || !res.body) {
+      clearTimeout(timer);
+      const text = await res.text().catch(() => '');
+      let json = null;
+      try { json = JSON.parse(text); } catch { json = null; }
+      throw new DexmondError(json?.message || json?.error || `Dexmond Shield Stream HTTP ${res.status}`, {
+        status: res.status,
+        code: json?.error || `http_${res.status}`,
+        payload: json || text,
+      });
+    }
+
+    const decoder = new TextDecoder('utf-8');
+    let buf = '';
+    try {
+      const reader = res.body.getReader();
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let nl = buf.indexOf('\n');
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).trim();
+          buf = buf.slice(nl + 1);
+          if (line.startsWith('data:')) {
+            const data = line.slice(5).trim();
+            if (data === '[DONE]') return;
+            if (data) {
+              try { yield JSON.parse(data); } catch { /* ignore non-JSON SSE keepalive */ }
+            }
+          }
+          nl = buf.indexOf('\n');
+        }
+      }
+      const tail = (buf + decoder.decode()).trim();
+      if (tail.startsWith('data:')) {
+        const data = tail.slice(5).trim();
+        if (data && data !== '[DONE]') {
+          try { yield JSON.parse(data); } catch { /* ignore */ }
+        }
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * EU Sovereign Transparent MCP Security Gateway (`POST /v1/shield/mcp`).
+   * Enforces SSRF protection, runtime `mcp-lock.json` rug-pull pinning, tool allowlists,
+   * bidirectional DLP scrubbing, and optional hybrid ML-DSA-65 proof receipts.
+   */
+  async shieldMcp({
+    upstreamUrl,
+    rpc,
+    lockfile,
+    policy,
+    signReceipt = false,
+    alertEmail,
+    upstreamAuthorization = '',
+    upstreamHeaders,
+  } = {}) {
+    const payload = {
+      upstream_url: upstreamUrl,
+      rpc,
+      ...(lockfile ? { lockfile } : {}),
+      ...(policy ? { policy } : {}),
+      sign_receipt: Boolean(signReceipt),
+      ...(alertEmail ? { alert_email: alertEmail } : {}),
+      ...(upstreamHeaders ? { upstream_headers: upstreamHeaders } : {}),
+    };
+    const headers = upstreamAuthorization ? { 'X-Upstream-Authorization': String(upstreamAuthorization) } : {};
+    return this._fetchJson(`${this.baseUrl}/v1/shield/mcp`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
   }
 
   async _publicGet(path) {
