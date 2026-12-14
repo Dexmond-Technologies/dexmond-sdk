@@ -128,8 +128,8 @@ const mcp = await unified.shieldMcp({
 ```yaml
 - uses: Dexmond-Technologies/mcp-audit-action@v1
   with:
-    verify-lock: mcp-lock.json
-    sarif-output: mcp-audit.sarif
+    lockfile: mcp-lock.json
+    sarif_output: dexmond-mcp-audit.sarif
 ```
 
 ## License
