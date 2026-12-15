@@ -60,5 +60,48 @@ const mcp = await unified.shieldMcp({
 });
 ```
 
+## First-Class OpenAI Provider & SpaceXSI BYOK Connectors (`v3.8.0`)
+
+```js
+import { DexmondUnifiedClient } from '@dexmond/sdk/unified';
+
+const unified = new DexmondUnifiedClient({ apiKey: process.env.DEXMOND_API_KEY });
+
+// 1. OpenAI Responses API & Shielded Responses (BYOK via X-OpenAI-Key header, never in body/URL)
+const res = await unified.shieldResponses(
+  {
+    model: 'gpt-5.4-mini',
+    input: 'Summarize invoice for IE29AIBK93115212345678',
+    transfer_consent: ['openai'],
+  },
+  { openaiKey: process.env.OPENAI_API_KEY, signReceipt: true }
+);
+
+// Streaming SSE OpenAI Responses
+for await (const event of unified.openaiResponsesStream(
+  { model: 'gpt-5.4-mini', input: 'List 3 zero-trust controls', transfer_consent: ['openai'] },
+  { openaiKey: process.env.OPENAI_API_KEY }
+)) {
+  if (event.delta) process.stdout.write(event.delta);
+}
+
+// Destructive or high-cost OpenAI Data operations require explicit confirmAction opt-in
+await unified.openaiData('files/file_123', {
+  method: 'DELETE',
+  openaiKey: process.env.OPENAI_API_KEY,
+  confirmAction: true, // sends X-Dexmond-Confirm-Action: true
+});
+
+// 2. SpaceXSI BYOK Connectors (I-11..I-20 via /v1/execute with X-XAI-Key header)
+const grok = await unified.spacexsiText(
+  { prompt: 'Explain SGP4 orbital drag in 2 sentences.', transfer_consent: ['grok'] },
+  { xaiKey: process.env.XAI_API_KEY, signReceipt: true }
+);
+const img = await unified.spacexsiImage(
+  { operation: 'generate', prompt: 'Minimalist telemetry console', transfer_consent: ['grok'] },
+  { xaiKey: process.env.XAI_API_KEY }
+);
+```
+
 ## License
 MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)

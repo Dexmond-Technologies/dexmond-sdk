@@ -28,6 +28,162 @@ export interface UnifiedExecuteOptions {
   dryRun?: boolean;
   async?: boolean;
   idempotencyKey?: string;
+  confirmAction?: boolean;
+  extraHeaders?: Record<string, string>;
+}
+
+export interface OpenAiRequestOptions {
+  /** Customer BYOK OpenAI key sent strictly in the `X-OpenAI-Key` HTTP header (never in URL or body). */
+  openaiKey?: string;
+  /** Optional OpenAI project header (`X-OpenAI-Project`). */
+  openaiProject?: string;
+  /** Optional OpenAI organization header (`X-OpenAI-Organization`). */
+  openaiOrganization?: string;
+  /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`) for destructive/high-cost ops. */
+  confirmAction?: boolean;
+  /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
+  signReceipt?: boolean;
+  /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
+  dryRun?: boolean;
+  /** Submit as an async Dexmond job (`async: true`, where supported). */
+  async?: boolean;
+  /** Idempotency key sent in `Idempotency-Key` header. */
+  idempotencyKey?: string;
+  /** Additional validated HTTP headers. */
+  extraHeaders?: Record<string, string>;
+}
+
+export interface OpenAiModelsOptions extends OpenAiRequestOptions {
+  live?: boolean;
+  dataRegion?: 'global' | 'eu' | string;
+  data_region?: 'global' | 'eu' | string;
+}
+
+export interface OpenAiHealthOptions extends OpenAiRequestOptions {
+  live?: boolean;
+}
+
+export interface OpenAiDataOptions extends OpenAiRequestOptions {
+  method?: 'GET' | 'POST' | 'DELETE';
+  body?: Record<string, unknown>;
+  query?: Record<string, string | number | boolean | undefined>;
+}
+
+export interface SpaceXsiExecuteOptions extends UnifiedExecuteOptions {
+  /** Customer BYOK SpaceXSI key sent strictly in the `X-XAI-Key` HTTP header (never in URL or body). */
+  xaiKey?: string;
+  /** Alternative BYOK header (`X-Upstream-Api-Key`) when `xaiKey` is not provided. */
+  upstreamApiKey?: string;
+}
+
+export interface SpaceXsiBaseParams {
+  /** Explicit GDPR Art. 49 consent array containing `'grok'`. */
+  transfer_consent: string[];
+  [key: string]: unknown;
+}
+
+export interface SpaceXsiTextParams extends SpaceXsiBaseParams {
+  prompt?: string;
+  input?: string | Array<Record<string, unknown>>;
+  system?: string;
+  model?: string;
+  web_search?: boolean | Record<string, unknown>;
+  functions?: Array<Record<string, unknown>>;
+  tool_choice?: string | Record<string, unknown>;
+  parallel_tool_calls?: boolean;
+}
+
+export interface SpaceXsiXSearchParams extends SpaceXsiBaseParams {
+  prompt?: string;
+  input?: string | Array<Record<string, unknown>>;
+  system?: string;
+  model?: string;
+  x_search?: boolean | Record<string, unknown>;
+  reasoning?: Record<string, unknown>;
+  max_turns?: number;
+}
+
+export interface SpaceXsiImageParams extends SpaceXsiBaseParams {
+  operation?: 'generate' | 'edit' | 'status';
+  prompt?: string;
+  model?: string;
+  n?: number;
+  aspect_ratio?: string;
+  resolution?: '1k' | '2k' | string;
+  quality?: 'low' | 'medium' | 'auto' | string;
+  response_format?: 'url' | 'b64_json' | string;
+  deferred?: boolean;
+  image?: string | { url: string };
+  upstream_request_id?: string;
+}
+
+export interface SpaceXsiVideoParams extends SpaceXsiBaseParams {
+  operation?: 'start' | 'status' | 'edit' | 'extend';
+  prompt?: string;
+  model?: string;
+  duration?: number;
+  aspect_ratio?: string;
+  resolution?: string;
+  image?: string | { url: string };
+  reference_images?: Array<string | { url: string }>;
+  reference_audios?: Array<string | { url: string }>;
+  generate_audio?: boolean;
+  last_frame?: string | { url: string };
+  keyframes?: Array<Record<string, unknown>>;
+  video?: string | { url: string };
+  upstream_request_id?: string;
+}
+
+export interface SpaceXsiSttParams extends SpaceXsiBaseParams {
+  url?: string;
+  audio_base64?: string;
+  language?: string;
+  format?: boolean;
+  model?: string;
+}
+
+export interface SpaceXsiTtsParams extends SpaceXsiBaseParams {
+  operation?: 'speak' | 'list_voices';
+  text?: string;
+  voice_id?: string;
+  language?: string;
+  speed?: number;
+  output_format?: Record<string, unknown>;
+  with_timestamps?: boolean;
+}
+
+export interface SpaceXsiRealtimeParams extends SpaceXsiBaseParams {
+  expires_seconds?: number;
+  model?: string;
+  voice?: string;
+  instructions?: string;
+  turn_detection?: Record<string, unknown>;
+}
+
+export interface SpaceXsiSttStreamParams extends SpaceXsiBaseParams {
+  model?: string;
+  encoding?: 'pcm' | 'mulaw' | 'alaw' | 'opus' | string;
+  sample_rate?: number;
+  language?: string;
+}
+
+export interface SpaceXsiCodeParams extends SpaceXsiBaseParams {
+  prompt?: string;
+  input?: string | Array<Record<string, unknown>>;
+  system?: string;
+  model?: string;
+  reasoning?: Record<string, unknown>;
+  max_turns?: number;
+}
+
+export interface SpaceXsiCollectionsParams extends SpaceXsiBaseParams {
+  file_search: Record<string, unknown>;
+  prompt?: string;
+  input?: string | Array<Record<string, unknown>>;
+  system?: string;
+  model?: string;
+  reasoning?: Record<string, unknown>;
+  max_turns?: number;
 }
 
 export interface UnifiedClientOptions {
@@ -174,6 +330,45 @@ export class DexmondUnifiedClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
+
+  // SpaceXSI BYOK Connectors (I-11..I-20)
+  spacexsiText(params: SpaceXsiTextParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiXSearch(params: SpaceXsiXSearchParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiImage(params: SpaceXsiImageParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiVideo(params: SpaceXsiVideoParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiStt(params: SpaceXsiSttParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiTts(params: SpaceXsiTtsParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiRealtime(params?: SpaceXsiRealtimeParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiSttStream(params?: SpaceXsiSttStreamParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiCode(params: SpaceXsiCodeParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+  spacexsiCollections(params: SpaceXsiCollectionsParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
+
+  // First-Class OpenAI Provider & Shield Responses (/v1/openai/*, /v1/shield/responses)
+  openaiCapabilities(): Promise<Record<string, unknown>>;
+  openaiModels(opts?: OpenAiModelsOptions): Promise<Record<string, unknown>>;
+  openaiHealth(opts?: OpenAiHealthOptions): Promise<Record<string, unknown>>;
+  openaiResponses(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiResponsesStream(
+    params: Record<string, unknown>,
+    opts?: OpenAiRequestOptions
+  ): AsyncGenerator<Record<string, unknown>, void, unknown>;
+  openaiGetResponse(responseId: string, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiCancelResponse(responseId: string, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiDeleteResponse(responseId: string, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  shieldResponses(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  shieldResponsesStream(
+    params: Record<string, unknown>,
+    opts?: OpenAiRequestOptions
+  ): AsyncGenerator<Record<string, unknown>, void, unknown>;
+  openaiGenerateImage(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiEditImage(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiTranscribeAudio(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiTranslateAudio(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiSpeakAudio(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiRealtimeSession(params?: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiEmbeddings(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiModerations(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
+  openaiData(resourcePath: string, opts?: OpenAiDataOptions): Promise<UnifiedExecuteResponse>;
 
   mcpRequest(
     method: string,
