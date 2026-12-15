@@ -96,7 +96,7 @@ try {
 
   // 1. Version bump check on mcpInitialize default clientInfo
   const initRes = await pubClient.mcpInitialize();
-  assert.equal(initRes.echoClientInfo.version, '3.9.0');
+  assert.equal(initRes.echoClientInfo.version, '3.10.0');
 
   // 2. Public OpenAI discovery & health endpoints (work without API key)
   const caps = await pubClient.openaiCapabilities();
