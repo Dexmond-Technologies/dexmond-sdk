@@ -1,4 +1,4 @@
-"""Official zero-dependency Python SDK for the Dexmond Commercial & Unified API v1.4 Platform (v3.5.0)."""
+"""Official zero-dependency Python SDK for the Dexmond Commercial & Unified API v1.4 Platform (v3.9.0)."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ class DexmondClient:
         req = urllib.request.Request(
             url,
             data=data,
-            headers={"Content-Type": "application/json", "User-Agent": "dexmond-sdk-python/3.8.0"},
+            headers={"Content-Type": "application/json", "User-Agent": "dexmond-sdk-python/3.9.0"},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
@@ -269,7 +269,7 @@ class DexmondClient:
         url = _validate_http_url(f"{self.base_url}/api/v1/modules.php{qs}")
         req = urllib.request.Request(
             url,
-            headers={"Accept": "application/json", "User-Agent": "dexmond-sdk-python/3.8.0"},
+            headers={"Accept": "application/json", "User-Agent": "dexmond-sdk-python/3.9.0"},
             method="GET",
         )
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
@@ -357,7 +357,7 @@ class DexmondClient:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {
             "Content-Type": "application/json",
-            "User-Agent": "dexmond-sdk-python/3.8.0",
+            "User-Agent": "dexmond-sdk-python/3.9.0",
             "X-API-Key": self.api_key,
             **(extra_headers or {}),
         }

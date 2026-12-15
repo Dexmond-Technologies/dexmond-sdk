@@ -18,7 +18,7 @@ from .errors import DexmondAPIError
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
 VALID_TOOL_FORMATS = frozenset({"openai", "claude", "gemini", "mcp"})
-_USER_AGENT = "dexmond-sdk-python/3.8.0"
+_USER_AGENT = "dexmond-sdk-python/3.9.0"
 _OPENAI_DATA_PREFIXES = frozenset(
     {
         "files",
@@ -1583,6 +1583,266 @@ class DexmondUnifiedClient:
                 req_body["dry_run"] = True
         return self._request(clean_method, url, body=req_body, extra_headers=headers or None)
 
+    # --- First-Class BYOK-Only Anthropic Claude Provider (/v1/anthropic/*; I-27..I-28) ---
+
+    def _build_anthropic_headers(
+        self,
+        *,
+        anthropic_key: Optional[str] = None,
+        confirm_action: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        include_key: bool = True,
+    ) -> Dict[str, str]:
+        headers = _sanitize_extra_headers(extra_headers)
+        if include_key and anthropic_key:
+            headers["X-Anthropic-Key"] = _validate_header_string(anthropic_key, "X-Anthropic-Key")
+        if confirm_action:
+            headers["X-Dexmond-Confirm-Action"] = "true"
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        return headers
+
+    def _anthropic_post(
+        self,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        anthropic_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(params) if params else {}
+        if sign_receipt:
+            body["sign_receipt"] = True
+        if dry_run:
+            body["dry_run"] = True
+        headers = self._build_anthropic_headers(
+            anthropic_key=anthropic_key,
+            confirm_action=confirm_action,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+            include_key=not dry_run,
+        )
+        return self._request("POST", f"{self.base_url}{path}", body=body, extra_headers=headers or None)
+
+    def anthropic_capabilities(self) -> Dict[str, Any]:
+        """Public discovery of Anthropic Claude provider capabilities (`GET /v1/anthropic/capabilities`)."""
+        return _http_get_json(f"{self.base_url}/v1/anthropic/capabilities", timeout=self.timeout)
+
+    def anthropic_models(self) -> Dict[str, Any]:
+        """Public list of verified Anthropic Claude models (`GET /v1/anthropic/models`)."""
+        return _http_get_json(f"{self.base_url}/v1/anthropic/models", timeout=self.timeout)
+
+    def anthropic_health(self) -> Dict[str, Any]:
+        """Public Anthropic Claude provider health check (`GET /v1/anthropic/health`)."""
+        return _http_get_json(f"{self.base_url}/v1/anthropic/health", timeout=self.timeout)
+
+    def anthropic_messages(
+        self,
+        params: Dict[str, Any],
+        *,
+        anthropic_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Anthropic Claude Messages API (BYOK-only via `X-Anthropic-Key`, `POST /v1/anthropic/messages`, I-27)."""
+        return self._anthropic_post(
+            "/v1/anthropic/messages",
+            params,
+            anthropic_key=anthropic_key,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def anthropic_messages_stream(
+        self,
+        params: Dict[str, Any],
+        *,
+        anthropic_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """Stream Anthropic Claude Messages SSE events (`POST /v1/anthropic/messages`, `stream=True`, I-27)."""
+        body: Dict[str, Any] = dict(params) if params else {}
+        body["stream"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+        headers = self._build_anthropic_headers(
+            anthropic_key=anthropic_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+        yield from self._stream_sse_post(
+            f"{self.base_url}/v1/anthropic/messages",
+            body,
+            extra_headers=headers,
+            error_prefix="Dexmond Anthropic Stream",
+        )
+
+    def anthropic_count_tokens(
+        self,
+        params: Dict[str, Any],
+        *,
+        anthropic_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Anthropic Claude message token counter (`POST /v1/anthropic/messages/count_tokens`, I-28)."""
+        return self._anthropic_post(
+            "/v1/anthropic/messages/count_tokens",
+            params,
+            anthropic_key=anthropic_key,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    # --- First-Class BYOK-Only Google Gemini Provider (/v1/gemini/*; I-29..I-30) ---
+
+    def _build_gemini_headers(
+        self,
+        *,
+        gemini_key: Optional[str] = None,
+        confirm_action: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        include_key: bool = True,
+    ) -> Dict[str, str]:
+        headers = _sanitize_extra_headers(extra_headers)
+        if include_key and gemini_key:
+            headers["X-Gemini-Key"] = _validate_header_string(gemini_key, "X-Gemini-Key")
+        if confirm_action:
+            headers["X-Dexmond-Confirm-Action"] = "true"
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        return headers
+
+    def _gemini_post(
+        self,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        gemini_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(params) if params else {}
+        if sign_receipt:
+            body["sign_receipt"] = True
+        if dry_run:
+            body["dry_run"] = True
+        headers = self._build_gemini_headers(
+            gemini_key=gemini_key,
+            confirm_action=confirm_action,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+            include_key=not dry_run,
+        )
+        return self._request("POST", f"{self.base_url}{path}", body=body, extra_headers=headers or None)
+
+    def gemini_capabilities(self) -> Dict[str, Any]:
+        """Public discovery of Google Gemini provider capabilities (`GET /v1/gemini/capabilities`)."""
+        return _http_get_json(f"{self.base_url}/v1/gemini/capabilities", timeout=self.timeout)
+
+    def gemini_models(self) -> Dict[str, Any]:
+        """Public list of verified Google Gemini models (`GET /v1/gemini/models`)."""
+        return _http_get_json(f"{self.base_url}/v1/gemini/models", timeout=self.timeout)
+
+    def gemini_health(self) -> Dict[str, Any]:
+        """Public Google Gemini provider health check (`GET /v1/gemini/health`)."""
+        return _http_get_json(f"{self.base_url}/v1/gemini/health", timeout=self.timeout)
+
+    def gemini_generate(
+        self,
+        params: Dict[str, Any],
+        *,
+        gemini_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Google Gemini GenerateContent API (BYOK-only via `X-Gemini-Key`, `POST /v1/gemini/generate`, I-29)."""
+        return self._gemini_post(
+            "/v1/gemini/generate",
+            params,
+            gemini_key=gemini_key,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def gemini_generate_stream(
+        self,
+        params: Dict[str, Any],
+        *,
+        gemini_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """Stream Google Gemini GenerateContent SSE events (`POST /v1/gemini/generate`, `stream=True`, I-29)."""
+        body: Dict[str, Any] = dict(params) if params else {}
+        body["stream"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+        headers = self._build_gemini_headers(
+            gemini_key=gemini_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+        yield from self._stream_sse_post(
+            f"{self.base_url}/v1/gemini/generate",
+            body,
+            extra_headers=headers,
+            error_prefix="Dexmond Gemini Stream",
+        )
+
+    def gemini_embeddings(
+        self,
+        params: Dict[str, Any],
+        *,
+        gemini_key: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Google Gemini vector embeddings (single or batch, `POST /v1/gemini/embeddings`, I-30)."""
+        return self._gemini_post(
+            "/v1/gemini/embeddings",
+            params,
+            gemini_key=gemini_key,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
     # --- Stateless Streamable-HTTP MCP (POST /mcp, MCP 2025-06-18) ---
 
     def mcp_request(
@@ -1653,7 +1913,7 @@ class DexmondUnifiedClient:
             {
                 "protocolVersion": protocol_version,
                 "capabilities": {},
-                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.8.0"},
+                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.9.0"},
             },
             require_auth=False,
             protocol_version=protocol_version,

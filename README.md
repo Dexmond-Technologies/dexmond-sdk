@@ -26,10 +26,10 @@ Official zero-dependency developer packages for the **Dexmond Commercial API & U
 
 | Package | Registry | Directory | Install / Usage |
 |---|---|---|---|
-| **`@dexmond/sdk` (`v3.8.0`)** | [npm](https://www.npmjs.com/package/@dexmond/sdk) | [`packages/sdk`](packages/sdk) | `npm install @dexmond/sdk` (Client + OpenAI/SpaceXSI BYOK + Streamable-HTTP MCP + Express/Next/Vercel Middleware + Claude/Gemini/OpenAI Adapters) |
-| **`@dexmond/mcp-server` (`v2.7.1`)** | [npm](https://www.npmjs.com/package/@dexmond/mcp-server) · [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond) | [`packages/mcp-server`](packages/mcp-server) | `npx -y @dexmond/mcp-server` (34 MCP `2025-06-18` annotated tools incl. Sentinel & Android ProLab edge bridges) |
+| **`@dexmond/sdk` (`v3.9.0`)** | [npm](https://www.npmjs.com/package/@dexmond/sdk) | [`packages/sdk`](packages/sdk) | `npm install @dexmond/sdk` (Client + Anthropic Claude / Google Gemini / OpenAI / SpaceXSI BYOK + Streamable-HTTP MCP + Express/Next/Vercel Middleware + Claude/Gemini/OpenAI Adapters) |
+| **`@dexmond/mcp-server` (`v2.8.0`)** | [npm](https://www.npmjs.com/package/@dexmond/mcp-server) · [MCP Registry](https://registry.modelcontextprotocol.io/v0/servers?search=dexmond) | [`packages/mcp-server`](packages/mcp-server) | `npx -y @dexmond/mcp-server` (71 MCP `2025-06-18` annotated tools syncing all 44 live `api.dexmond.com/mcp` tools + Sentinel & Android ProLab edge bridges) |
 | **`dexmond-mcp-audit` (`v1.1.1`)** | [npm](https://www.npmjs.com/package/dexmond-mcp-audit) | [`packages/mcp-audit`](packages/mcp-audit) | `npx dexmond-mcp-audit` (MCP security auditor, `mcp-lock.json` rug-pull verifier & runtime stdio gateway) |
-| **`dexmond-sdk` (`v3.8.0`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + OpenAI/SpaceXSI BYOK + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
+| **`dexmond-sdk` (`v3.9.0`)** | [PyPI](https://pypi.org/project/dexmond-sdk/) | [`packages/python-sdk`](packages/python-sdk) | `pip install dexmond-sdk` (Client + Anthropic Claude / Google Gemini / OpenAI / SpaceXSI BYOK + FastAPI ASGI Middleware + `@dexmond_shield` + LLM Adapters + `dexmond-py` CLI) |
 | **`dexmond-gate` Action (`v1.3.1`)** | [GitHub Marketplace](https://github.com/marketplace/actions/dexmond-security-gate) | [`actions/dexmond-gate`](actions/dexmond-gate) | `uses: Dexmond-Technologies/dexmond-gate-action@v1` |
 | **`dexmond-security` VS Code / Cursor Extension (`v1.1.0`)** | VS Code / Cursor | [`packages/vscode-extension`](packages/vscode-extension) | Inline `DiagnosticSeverity` squiggles for DLP secrets, Supabase/PostgreSQL RLS, 17-CWE review & MCP tool-poisoning (`demo_mode` or `DEXMOND_API_KEY`) |
 
@@ -79,7 +79,7 @@ Invoke-RestMethod -Method Post -Uri "https://dexmond.com/api/demo.php" -ContentT
 
 ## Browse & Inspect MCP Tools Online (Glama & MCP Inspector)
 
-Before installing `@dexmond/mcp-server`, you can inspect all 34 tool schemas, prompts, and resources:
+Before installing `@dexmond/mcp-server`, you can inspect all 71 tool schemas (including all 44 live `api.dexmond.com/mcp` tools), prompts, and resources:
 
 - Browse server metadata and quality checks on the [Dexmond Verified Listing on Glama](https://glama.ai/mcp/servers/Dexmond-Technologies/dexmond-sdk).
 - Test tools interactively using [MCP Inspector on Glama](https://glama.ai/mcp/inspector) or run locally with `npx @modelcontextprotocol/inspector npx -y @dexmond/mcp-server`.

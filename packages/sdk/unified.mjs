@@ -7,6 +7,8 @@
  *   - GET  /v1/billing/economics (getBillingEconomics)
  *   - POST /v1/execute, POST /v1/jobs, GET /v1/jobs/:id, POST /v1/execute/pipeline
  *   - OpenAI Provider & Shield Responses (/v1/openai/*, /v1/shield/responses; I-21..I-26)
+ *   - Anthropic Claude BYOK Provider (/v1/anthropic/*; I-27..I-28)
+ *   - Google Gemini BYOK Provider (/v1/gemini/*; I-29..I-30)
  *   - SpaceXSI BYOK Connectors (I-11..I-20 via /v1/execute with X-XAI-Key / X-Upstream-Api-Key)
  *   - Typed v1.4 helpers:
  *       B-12 pilot-release-verify      (verifyPilotRelease)
@@ -940,6 +942,128 @@ export class DexmondUnifiedClient {
     return this._fetchJson(url, init);
   }
 
+  // --- First-Class BYOK-Only Anthropic Claude Provider (/v1/anthropic/*; I-27..I-28) ---
+
+  _buildAnthropicHeaders(opts = {}, { includeKey = true } = {}) {
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (includeKey && opts.anthropicKey) {
+      headers['X-Anthropic-Key'] = validateHeaderString(opts.anthropicKey, 'X-Anthropic-Key');
+    }
+    if (opts.confirmAction === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return headers;
+  }
+
+  _anthropicPost(path, params = {}, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}) };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    if (opts.dryRun === true) payload.dry_run = true;
+    const headers = this._buildAnthropicHeaders(opts, { includeKey: opts.dryRun !== true });
+    return this._fetchJson(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** Public discovery of Anthropic Claude provider capabilities (`GET /v1/anthropic/capabilities`). */
+  async anthropicCapabilities() {
+    return this._publicGet('/v1/anthropic/capabilities');
+  }
+
+  /** Public list of verified Anthropic Claude models (`GET /v1/anthropic/models`). */
+  async anthropicModels() {
+    return this._publicGet('/v1/anthropic/models');
+  }
+
+  /** Public Anthropic Claude provider health check (`GET /v1/anthropic/health`). */
+  async anthropicHealth() {
+    return this._publicGet('/v1/anthropic/health');
+  }
+
+  /** Anthropic Claude Messages API (BYOK-only via `X-Anthropic-Key`, `POST /v1/anthropic/messages`, I-27). */
+  async anthropicMessages(params, opts = {}) {
+    return this._anthropicPost('/v1/anthropic/messages', params, opts);
+  }
+
+  /** Stream Anthropic Claude Messages SSE events (`POST /v1/anthropic/messages`, `stream: true`, I-27). */
+  async *anthropicMessagesStream(params, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}), stream: true };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    const headers = this._buildAnthropicHeaders(opts);
+    yield* this._streamSsePost(`${this.baseUrl}/v1/anthropic/messages`, payload, headers, 'Dexmond Anthropic Stream');
+  }
+
+  /** Anthropic Claude message token counter (BYOK-only via `X-Anthropic-Key`, `POST /v1/anthropic/messages/count_tokens`, I-28). */
+  async anthropicCountTokens(params, opts = {}) {
+    return this._anthropicPost('/v1/anthropic/messages/count_tokens', params, opts);
+  }
+
+  // --- First-Class BYOK-Only Google Gemini Provider (/v1/gemini/*; I-29..I-30) ---
+
+  _buildGeminiHeaders(opts = {}, { includeKey = true } = {}) {
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (includeKey && opts.geminiKey) {
+      headers['X-Gemini-Key'] = validateHeaderString(opts.geminiKey, 'X-Gemini-Key');
+    }
+    if (opts.confirmAction === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return headers;
+  }
+
+  _geminiPost(path, params = {}, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}) };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    if (opts.dryRun === true) payload.dry_run = true;
+    const headers = this._buildGeminiHeaders(opts, { includeKey: opts.dryRun !== true });
+    return this._fetchJson(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** Public discovery of Google Gemini provider capabilities (`GET /v1/gemini/capabilities`). */
+  async geminiCapabilities() {
+    return this._publicGet('/v1/gemini/capabilities');
+  }
+
+  /** Public list of verified Google Gemini models (`GET /v1/gemini/models`). */
+  async geminiModels() {
+    return this._publicGet('/v1/gemini/models');
+  }
+
+  /** Public Google Gemini provider health check (`GET /v1/gemini/health`). */
+  async geminiHealth() {
+    return this._publicGet('/v1/gemini/health');
+  }
+
+  /** Google Gemini GenerateContent API (BYOK-only via `X-Gemini-Key`, `POST /v1/gemini/generate`, I-29). */
+  async geminiGenerate(params, opts = {}) {
+    return this._geminiPost('/v1/gemini/generate', params, opts);
+  }
+
+  /** Stream Google Gemini GenerateContent SSE events (`POST /v1/gemini/generate`, `stream: true`, I-29). */
+  async *geminiGenerateStream(params, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}), stream: true };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    const headers = this._buildGeminiHeaders(opts);
+    yield* this._streamSsePost(`${this.baseUrl}/v1/gemini/generate`, payload, headers, 'Dexmond Gemini Stream');
+  }
+
+  /** Google Gemini vector embeddings (single or batch, BYOK-only via `X-Gemini-Key`, `POST /v1/gemini/embeddings`, I-30). */
+  async geminiEmbeddings(params, opts = {}) {
+    return this._geminiPost('/v1/gemini/embeddings', params, opts);
+  }
+
   /**
    * Send a stateless Streamable-HTTP MCP JSON-RPC 2.0 request to `POST /mcp` (MCP 2025-06-18).
    * Credentials travel strictly in HTTP headers (`Authorization: Bearer`), never in tool arguments.
@@ -991,7 +1115,7 @@ export class DexmondUnifiedClient {
   }
 
   /** Perform an unauthenticated MCP `initialize` handshake against `POST /mcp`. */
-  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.8.0' }, protocolVersion = '2025-06-18') {
+  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.9.0' }, protocolVersion = '2025-06-18') {
     return this.mcpRequest('initialize', { protocolVersion, capabilities: {}, clientInfo }, { requireAuth: false, protocolVersion });
   }
 
