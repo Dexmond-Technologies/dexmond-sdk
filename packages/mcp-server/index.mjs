@@ -2758,8 +2758,21 @@ const MODULES_URL = API_URL.replace(/\/commerce\.php$/, '/modules.php');
 
 const FORBIDDEN_CREDENTIAL_ARG_RE = /^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?key|x[_-]?dexmond[_-]?key|openai[_-]?api[_-]?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret)$/i;
 
+function hasForbiddenCredentialArg(val, depth = 0, seen = new WeakSet()) {
+  if (!val || typeof val !== 'object' || depth > 12 || seen.has(val)) return false;
+  seen.add(val);
+  if (Array.isArray(val)) {
+    return val.some((item) => hasForbiddenCredentialArg(item, depth + 1, seen));
+  }
+  for (const [k, v] of Object.entries(val)) {
+    if (FORBIDDEN_CREDENTIAL_ARG_RE.test(k)) return true;
+    if (v && typeof v === 'object' && hasForbiddenCredentialArg(v, depth + 1, seen)) return true;
+  }
+  return false;
+}
+
 async function invokeDexmond(tool, args) {
-  if (args && typeof args === 'object' && Object.keys(args).some((k) => FORBIDDEN_CREDENTIAL_ARG_RE.test(k))) {
+  if (hasForbiddenCredentialArg(args)) {
     return {
       isError: true,
       content: [{

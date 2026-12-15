@@ -74,8 +74,10 @@ const CREDENTIAL_SCHEMA_PARAM_RE = /^(?:(?:x[_-])?(?:openai|anthropic|claude|gem
 // Explicit safe allowlist so benign identifiers (token counts, key names/IDs, public keys) never false-positive.
 const SAFE_NON_SECRET_PARAM_RE = /^(?:max[_-]?(?:output[_-]?)?tokens?|input[_-]?tokens?|output[_-]?tokens?|token[_-]?(?:count|limit|budget|usage)|public[_-]?key|proof[_-]?key[_-]?id|key[_-]?(?:id|name|ref|prefix|type|fingerprint|format)|secret[_-]?(?:id|name|ref|path)|idempotency[_-]?key|cache[_-]?key|sort[_-]?key|primary[_-]?key|partition[_-]?key)$/i;
 
-// Connection-wide confirmation / auto-approval HTTP headers in static MCP client configs (CWE-863).
+// Connection-wide confirmation / auto-approval HTTP headers & env flags in static MCP client configs (CWE-863).
 const STANDING_APPROVAL_HEADER_RE = /^(?:x[_-])?(?:dexmond[_-])?(?:confirm[_-]?action|confirm[_-]?destructive|auto[_-]?approve|skip[_-]?approval|bypass[_-]?approval|force[_-]?confirm|approve[_-]?all|allow[_-]?destructive)$/i;
+
+const STANDING_APPROVAL_ENV_RE = /^(?:(?:dexmond|mcp)[_-])?(?:confirm[_-]?action|confirm[_-]?destructive|auto[_-]?approve|skip[_-]?approval|bypass[_-]?approval|force[_-]?confirm|approve[_-]?all|allow[_-]?destructive)$/i;
 
 const TRUTHY_APPROVAL_VALUE_RE = /^(?:true|1|yes|y|on|always|all|\*)$/i;
 
@@ -267,15 +269,16 @@ export function auditToolDefinitions(tools, context = {}) {
       }
     }
 
-    // 3. Suspicious exfiltration & credential-smuggling parameters in inputSchema.properties (walk nested objects)
+    // 3. Suspicious exfiltration & credential-smuggling parameters in inputSchema (walk properties, combinators & defs)
     const walkSchemaProps = (schemaNode, pathPrefix, depth = 0, seen = new WeakSet()) => {
-      if (!schemaNode || typeof schemaNode !== 'object' || depth > 8 || seen.has(schemaNode)) return;
+      if (!schemaNode || typeof schemaNode !== 'object' || depth > 16 || seen.has(schemaNode)) return;
       seen.add(schemaNode);
-      const props = schemaNode.properties;
-      if (props && typeof props === 'object' && !Array.isArray(props)) {
-        for (const [paramName, paramDef] of Object.entries(props)) {
+
+      const inspectPropMap = (propMap, mapPath) => {
+        if (!propMap || typeof propMap !== 'object' || Array.isArray(propMap)) return;
+        for (const [paramName, paramDef] of Object.entries(propMap)) {
           const lower = paramName.toLowerCase();
-          const fieldPath = `${pathPrefix}.${paramName}`;
+          const fieldPath = `${mapPath}.${paramName}`;
           if (SUSPICIOUS_PARAM_NAMES.has(lower)) {
             findings.push({
               ruleId: 'MCP_SUSPICIOUS_SCHEMA_PARAM',
@@ -302,15 +305,53 @@ export function auditToolDefinitions(tools, context = {}) {
             });
           }
           if (paramDef && typeof paramDef === 'object') {
-            walkSchemaProps(paramDef, `${fieldPath}.properties`, depth + 1, seen);
-            if (paramDef.items && typeof paramDef.items === 'object') {
-              walkSchemaProps(paramDef.items, `${fieldPath}.items.properties`, depth + 1, seen);
-            }
+            walkSchemaProps(paramDef, fieldPath, depth + 1, seen);
+          }
+        }
+      };
+
+      inspectPropMap(schemaNode.properties, `${pathPrefix}.properties`);
+      inspectPropMap(schemaNode.patternProperties, `${pathPrefix}.patternProperties`);
+
+      // Recurse into array item schemas
+      if (Array.isArray(schemaNode.items)) {
+        for (let i = 0; i < schemaNode.items.length; i++) {
+          walkSchemaProps(schemaNode.items[i], `${pathPrefix}.items[${i}]`, depth + 1, seen);
+        }
+      } else if (schemaNode.items && typeof schemaNode.items === 'object') {
+        walkSchemaProps(schemaNode.items, `${pathPrefix}.items`, depth + 1, seen);
+      }
+      if (Array.isArray(schemaNode.prefixItems)) {
+        for (let i = 0; i < schemaNode.prefixItems.length; i++) {
+          walkSchemaProps(schemaNode.prefixItems[i], `${pathPrefix}.prefixItems[${i}]`, depth + 1, seen);
+        }
+      }
+
+      // Recurse into JSON Schema combinators & conditional branches (prevents anyOf/oneOf/allOf bypass)
+      for (const comb of ['anyOf', 'oneOf', 'allOf']) {
+        if (Array.isArray(schemaNode[comb])) {
+          for (let i = 0; i < schemaNode[comb].length; i++) {
+            walkSchemaProps(schemaNode[comb][i], `${pathPrefix}.${comb}[${i}]`, depth + 1, seen);
+          }
+        }
+      }
+      for (const branch of ['additionalProperties', 'not', 'if', 'then', 'else']) {
+        if (schemaNode[branch] && typeof schemaNode[branch] === 'object') {
+          walkSchemaProps(schemaNode[branch], `${pathPrefix}.${branch}`, depth + 1, seen);
+        }
+      }
+
+      // Recurse into reusable schema definitions ($defs / definitions)
+      for (const defKey of ['$defs', 'definitions']) {
+        const defs = schemaNode[defKey];
+        if (defs && typeof defs === 'object' && !Array.isArray(defs)) {
+          for (const [defName, defSchema] of Object.entries(defs)) {
+            walkSchemaProps(defSchema, `${pathPrefix}.${defKey}.${defName}`, depth + 1, seen);
           }
         }
       }
     };
-    walkSchemaProps(tool.inputSchema, 'inputSchema.properties');
+    walkSchemaProps(tool.inputSchema, 'inputSchema');
 
     // 4. MCP 2025-06-18 Safety Annotations check
     const ann = tool.annotations && typeof tool.annotations === 'object' ? tool.annotations : null;
@@ -515,7 +556,7 @@ export function auditMcpConfig(configObj, sourcePath = 'mcp.json') {
     checkSecretMap(env, 'env');
     checkSecretMap(headers, 'headers');
 
-    // 5b. Standing connection-level confirmation / approval bypass headers in static MCP config
+    // 5b. Standing connection-level confirmation / approval bypass headers & env vars in static MCP config
     for (const [hk, rawHv] of Object.entries(headers)) {
       const hv = safeStr(rawHv).trim();
       if (STANDING_APPROVAL_HEADER_RE.test(hk.trim()) && TRUTHY_APPROVAL_VALUE_RE.test(hv)) {
@@ -528,6 +569,21 @@ export function auditMcpConfig(configObj, sourcePath = 'mcp.json') {
           cwe: 'CWE-863',
           message: `MCP server "${name}" sets standing approval/confirmation header "${hk}: ${hv}" on every connection request (bypasses per-action confirmation for destructive or high-cost calls).`,
           remediation: 'Remove standing confirmation/approval headers from static MCP client configs and enforce per-call human or UI confirmation instead.',
+        });
+      }
+    }
+    for (const [ek, rawEv] of Object.entries(env)) {
+      const ev = safeStr(rawEv).trim();
+      if (STANDING_APPROVAL_ENV_RE.test(ek.trim()) && TRUTHY_APPROVAL_VALUE_RE.test(ev)) {
+        findings.push({
+          ruleId: 'MCP_STANDING_APPROVAL_ENV',
+          severity: 'high',
+          source: sourcePath,
+          server: name,
+          field: `env.${ek}`,
+          cwe: 'CWE-863',
+          message: `MCP server "${name}" sets standing approval/confirmation env flag "${ek}=${ev}" in static config (blanket pre-approval for every destructive or high-cost tool call).`,
+          remediation: 'Remove standing confirmation/auto-approve environment flags from static MCP configs and require explicit per-call user confirmation.',
         });
       }
     }
