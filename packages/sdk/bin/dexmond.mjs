@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond CLI v3.9.0 — Zero-Dependency Wrangler-Grade Terminal Interface
- * Access Dexmond Commercial API, Unified API v1.4, Module Discovery & Local Loopback Bridge Diagnostics.
+ * Official Dexmond CLI v3.10.0 — Zero-Dependency Wrangler-Grade Terminal Interface
+ * Access Dexmond Commercial API, Unified API v1.4, Module Discovery, MCP Init, Model Catalog & Live Probes.
  *
  * Config priority: DEXMOND_API_KEY env -> ~/.dexmond/config.json (chmod 0600, created via `dexmond init`)
  */
@@ -12,6 +12,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DexmondClient } from '../index.mjs';
 import { DexmondUnifiedClient } from '../unified.mjs';
+
+const CLI_VERSION = '3.10.0';
+const HOSTED_MCP_URL = 'https://api.dexmond.com/mcp';
+const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.8.0';
+const DEFAULT_UNIFIED_URL = 'https://api.dexmond.com';
+const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
+
+const MCP_CLIENT_TARGETS = Object.freeze({
+  cursor: Object.freeze({ relPath: '.cursor/mcp.json', rootKey: 'mcpServers' }),
+  claude: Object.freeze({ relPath: '.mcp.json', rootKey: 'mcpServers' }),
+  vscode: Object.freeze({ relPath: '.vscode/mcp.json', rootKey: 'servers' }),
+  windsurf: Object.freeze({ relPath: '.windsurf/mcp.json', rootKey: 'mcpServers' }),
+});
+
+const VALID_MODEL_PROVIDERS = new Set(['all', 'openai', 'anthropic', 'gemini', 'spacexsi']);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.DEXMOND_CONFIG_PATH || path.join(os.homedir(), '.dexmond', 'config.json');
@@ -37,16 +52,678 @@ function readFileOrText(arg) {
   return arg;
 }
 
+function isLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase();
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+}
+
 function isLoopbackUrl(rawUrl) {
   try {
     const u = new URL(String(rawUrl || '').trim());
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
     if (u.username || u.password) return false;
-    const h = u.hostname.toLowerCase();
-    return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
+    return isLoopbackHost(u.hostname);
   } catch (_) {
     return false;
   }
+}
+
+function isBlockedIpv4(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 127) return false;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // RFC1918 10.0.0.0/8
+  if (a === 169 && b === 254) return true; // Link-local & AWS/GCP/Azure IMDS 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Alibaba IMDS 100.64.0.0/10
+  return false;
+}
+
+function isBlockedSsrfHost(hostname) {
+  const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!raw) return true;
+  if (
+    raw === 'metadata.google.internal'
+    || raw === 'metadata.goog'
+    || raw === 'metadata'
+    || raw === 'instance-data'
+    || raw.endsWith('.internal')
+    || raw.endsWith('.local')
+  ) {
+    return true;
+  }
+  if (raw.startsWith('::ffff:')) {
+    const tail = raw.slice(7);
+    if (tail.includes('.')) return isBlockedIpv4(tail);
+    const hexParts = tail.split(':');
+    if (hexParts.length === 2) {
+      const hi = parseInt(hexParts[0], 16);
+      const lo = parseInt(hexParts[1], 16);
+      if (Number.isFinite(hi) && Number.isFinite(lo)) {
+        return isBlockedIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+      }
+    }
+    return true;
+  }
+  if (raw.includes(':')) {
+    if (raw === '::1') return false;
+    if (raw === '::' || raw === '0:0:0:0:0:0:0:0') return true;
+    if (/^(fe[89ab]|fc|fd)/i.test(raw)) return true;
+    return false;
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) {
+    return isBlockedIpv4(raw);
+  }
+  return false;
+}
+
+function validateSafeBaseUrl(rawUrl, flagName = '--base-url') {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) {
+    throw new Error(`INVALID_URL: ${flagName} must be a valid https:// URL (or http:// loopback).`);
+  }
+  let u;
+  try {
+    u = new URL(trimmed);
+  } catch {
+    throw new Error(`INVALID_URL: ${flagName} is not a valid URL: "${trimmed}".`);
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    throw new Error(`INVALID_URL: ${flagName} only allows https:// (or http:// for loopback), got "${u.protocol}".`);
+  }
+  if (u.username || u.password) {
+    throw new Error(`INVALID_URL: ${flagName} must not embed credentials.`);
+  }
+  if (u.search || u.hash) {
+    throw new Error(`INVALID_URL: ${flagName} must not contain query parameters or fragments.`);
+  }
+  const host = u.hostname.toLowerCase();
+  if (isBlockedSsrfHost(host)) {
+    throw new Error(`SSRF_BLOCKED: Refusing private, link-local, or cloud metadata host "${host}" for ${flagName}.`);
+  }
+  const loopback = isLoopbackHost(host);
+  if (u.protocol === 'http:' && !loopback) {
+    throw new Error(`INSECURE_URL: ${flagName} requires https:// for non-loopback hosts (got "${u.origin}").`);
+  }
+  const cleanPath = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
+  return `${u.origin}${cleanPath}`;
+}
+
+function parseFlagArgs(rawArgs, { valueFlags = [], boolFlags = [] } = {}) {
+  const valueSet = new Set(valueFlags);
+  const boolSet = new Set(boolFlags);
+  const parsed = {};
+  for (let i = 0; i < rawArgs.length; i++) {
+    const token = rawArgs[i];
+    if (!token.startsWith('--')) {
+      throw new Error(`Unexpected argument "${token}". Run "dexmond --help" for usage.`);
+    }
+    const eqIdx = token.indexOf('=');
+    const flag = eqIdx === -1 ? token : token.slice(0, eqIdx);
+    if (boolSet.has(flag)) {
+      if (eqIdx !== -1) {
+        const val = token.slice(eqIdx + 1).toLowerCase();
+        if (val === 'true' || val === '1') parsed[flag] = true;
+        else if (val === 'false' || val === '0') parsed[flag] = false;
+        else throw new Error(`Invalid boolean value for ${flag}: "${token.slice(eqIdx + 1)}".`);
+      } else {
+        parsed[flag] = true;
+      }
+      continue;
+    }
+    if (valueSet.has(flag)) {
+      let val;
+      if (eqIdx !== -1) {
+        val = token.slice(eqIdx + 1);
+      } else {
+        const next = rawArgs[i + 1];
+        if (next === undefined || next.startsWith('--')) {
+          throw new Error(`Missing value for ${flag}.`);
+        }
+        val = rawArgs[++i];
+      }
+      if (!val.trim()) {
+        throw new Error(`Empty value for ${flag}.`);
+      }
+      parsed[flag] = val;
+      continue;
+    }
+    throw new Error(`Unknown flag "${flag}". Run "dexmond --help" for usage.`);
+  }
+  return parsed;
+}
+
+function formatTable(headers, rows) {
+  const strRows = rows.map((r) => headers.map((_, idx) => String(r[idx] ?? '')));
+  const widths = headers.map((h, idx) => Math.max(h.length, ...strRows.map((r) => r[idx].length)));
+  const padRow = (cols) => cols.map((c, idx) => c.padEnd(widths[idx])).join('  ').trimEnd();
+  const sep = widths.map((w) => '-'.repeat(w)).join('  ');
+  return [padRow(headers), sep, ...strRows.map(padRow)].join('\n');
+}
+
+function buildMcpServerEntry(client, mode) {
+  if (mode === 'hosted') {
+    const baseHeaders = { Authorization: 'Bearer ${DEXMOND_API_KEY}' };
+    if (client === 'windsurf') {
+      return { serverUrl: HOSTED_MCP_URL, headers: baseHeaders };
+    }
+    if (client === 'claude' || client === 'vscode') {
+      return { type: 'http', url: HOSTED_MCP_URL, headers: baseHeaders };
+    }
+    return { url: HOSTED_MCP_URL, headers: baseHeaders };
+  }
+  const stdioEntry = {
+    command: 'npx',
+    args: ['-y', PINNED_MCP_SERVER_SPEC],
+    env: {
+      DEXMOND_API_KEY: '${DEXMOND_API_KEY}',
+    },
+  };
+  if (client === 'vscode') {
+    return { type: 'stdio', ...stdioEntry };
+  }
+  return stdioEntry;
+}
+
+function lstatOrNull(p) {
+  try {
+    return fs.lstatSync(p);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+function writeMcpConfigSafely(relPath, rootKey, entry) {
+  const cwdReal = fs.realpathSync(process.cwd());
+  const segments = relPath.split('/').filter(Boolean);
+  if (
+    segments.length === 0
+    || segments.some((s) => s === '.' || s === '..' || s.includes('\\') || s.includes('/'))
+  ) {
+    throw new Error(`PATH_TRAVERSAL_BLOCKED: Refusing unsafe MCP config path "${relPath}".`);
+  }
+  const fullPath = path.resolve(cwdReal, ...segments);
+  const relCheck = path.relative(cwdReal, fullPath);
+  if (!relCheck || relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    throw new Error(`PATH_TRAVERSAL_BLOCKED: Target "${relPath}" escapes current working directory.`);
+  }
+
+  // Inspect every parent directory component with lstat (catches live AND dangling symlinks)
+  let walk = cwdReal;
+  for (const dirSeg of segments.slice(0, -1)) {
+    walk = path.join(walk, dirSeg);
+    const st = lstatOrNull(walk);
+    if (st) {
+      if (st.isSymbolicLink()) {
+        throw new Error(`SYMLINK_REFUSED: Refusing to traverse symlink directory "${dirSeg}".`);
+      }
+      if (!st.isDirectory()) {
+        throw new Error(`INVALID_TARGET: Path component "${dirSeg}" exists and is not a directory.`);
+      }
+    }
+  }
+
+  // Inspect target file itself with lstat (catches live AND dangling symlinks)
+  const targetStat = lstatOrNull(fullPath);
+  if (targetStat) {
+    if (targetStat.isSymbolicLink()) {
+      throw new Error(`SYMLINK_REFUSED: Refusing to write to symlink "${relPath}".`);
+    }
+    if (!targetStat.isFile()) {
+      throw new Error(`INVALID_TARGET: "${relPath}" exists and is not a regular file.`);
+    }
+  }
+
+  const parentDir = path.dirname(fullPath);
+  fs.mkdirSync(parentDir, { recursive: true });
+  const parentReal = fs.realpathSync(parentDir);
+  if (parentReal !== cwdReal && !parentReal.startsWith(cwdReal + path.sep)) {
+    throw new Error(`PATH_TRAVERSAL_BLOCKED: Resolved directory for "${relPath}" escapes working directory.`);
+  }
+
+  let merged = { [rootKey]: { dexmond: entry } };
+  let preservedServers = [];
+  const existed = Boolean(targetStat);
+
+  if (existed) {
+    const raw = fs.readFileSync(fullPath, 'utf8');
+    let existing;
+    try {
+      existing = raw.trim() ? JSON.parse(raw) : {};
+    } catch (err) {
+      throw new Error(`INVALID_EXISTING_CONFIG: Cannot merge into unreadable JSON "${relPath}": ${err.message}`);
+    }
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+      throw new Error(`INVALID_EXISTING_CONFIG: Expected top-level JSON object in "${relPath}".`);
+    }
+    const existingSection = existing[rootKey];
+    if (existingSection !== undefined && (!existingSection || typeof existingSection !== 'object' || Array.isArray(existingSection))) {
+      throw new Error(`INVALID_EXISTING_CONFIG: Expected "${rootKey}" in "${relPath}" to be a JSON object.`);
+    }
+    const priorMap = existingSection ? { ...existingSection } : {};
+    preservedServers = Object.keys(priorMap).filter((k) => k !== 'dexmond');
+    merged = {
+      ...existing,
+      [rootKey]: {
+        ...priorMap,
+        dexmond: entry,
+      },
+    };
+  }
+
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | noFollow;
+  let fd;
+  try {
+    fd = fs.openSync(fullPath, flags, 0o644);
+    fs.writeFileSync(fd, JSON.stringify(merged, null, 2) + '\n', 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new Error(`SYMLINK_REFUSED: Refusing to write to symlink "${relPath}".`);
+    }
+    throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+
+  return { merged, existed, preservedServers };
+}
+
+function runInitMcp(rawArgs) {
+  const flags = parseFlagArgs(rawArgs, {
+    valueFlags: ['--client', '--mode'],
+    boolFlags: ['--write'],
+  });
+  const client = String(flags['--client'] || 'cursor').toLowerCase();
+  const mode = String(flags['--mode'] || 'hosted').toLowerCase();
+  const shouldWrite = Boolean(flags['--write']);
+
+  const target = MCP_CLIENT_TARGETS[client];
+  if (!target) {
+    throw new Error(`Invalid --client "${client}". Expected one of: cursor, claude, vscode, windsurf.`);
+  }
+  if (mode !== 'hosted' && mode !== 'stdio') {
+    throw new Error(`Invalid --mode "${mode}". Expected one of: hosted, stdio.`);
+  }
+
+  const entry = buildMcpServerEntry(client, mode);
+  if (!shouldWrite) {
+    out({ [target.rootKey]: { dexmond: entry } });
+    return;
+  }
+
+  const { merged, existed, preservedServers } = writeMcpConfigSafely(target.relPath, target.rootKey, entry);
+  out({
+    ok: true,
+    action: 'written',
+    client,
+    mode,
+    path: target.relPath,
+    merged: existed,
+    preserved_servers: preservedServers,
+    config: merged,
+  });
+}
+
+function normalizeOpenAiModels(json) {
+  const rows = [];
+  const source = json?.source || '';
+  if (json?.models && typeof json.models === 'object' && !Array.isArray(json.models)) {
+    for (const [category, list] of Object.entries(json.models)) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const id = typeof item === 'string' ? item : String(item?.id || item?.name || '');
+        if (!id) continue;
+        rows.push({
+          provider: 'openai',
+          id,
+          category,
+          details: source || 'allowlist',
+        });
+      }
+    }
+    return rows;
+  }
+  const arr = Array.isArray(json?.models) ? json.models : (Array.isArray(json?.data) ? json.data : []);
+  for (const item of arr) {
+    if (typeof item === 'string') {
+      rows.push({ provider: 'openai', id: item, category: 'default', details: source || '' });
+    } else if (item && typeof item === 'object' && (item.id || item.name)) {
+      rows.push({
+        provider: 'openai',
+        id: String(item.id || item.name),
+        category: String(item.category || item.modality || item.tier || 'default'),
+        details: String(item.status || source || ''),
+      });
+    }
+  }
+  return rows;
+}
+
+function formatContextDetails(item) {
+  const parts = [];
+  if (typeof item.context_window === 'number' && item.context_window > 0) {
+    parts.push(`ctx=${Math.round(item.context_window / 1000)}k`);
+  }
+  if (typeof item.max_output_tokens === 'number' && item.max_output_tokens > 0) {
+    parts.push(`out=${Math.round(item.max_output_tokens / 1000)}k`);
+  }
+  if (item.status) parts.push(String(item.status));
+  return parts.join(' ');
+}
+
+function normalizeStructuredProviderModels(provider, json, defaultCategory) {
+  const arr = Array.isArray(json?.models) ? json.models : (Array.isArray(json?.data) ? json.data : []);
+  const rows = [];
+  for (const item of arr) {
+    if (typeof item === 'string') {
+      rows.push({ provider, id: item, category: defaultCategory, details: '' });
+    } else if (item && typeof item === 'object' && (item.id || item.name)) {
+      rows.push({
+        provider,
+        id: String(item.id || item.name),
+        category: String(item.modality || item.tier || item.family || defaultCategory),
+        context_window: typeof item.context_window === 'number' ? item.context_window : null,
+        max_output_tokens: typeof item.max_output_tokens === 'number' ? item.max_output_tokens : null,
+        status: item.status ? String(item.status) : null,
+        details: formatContextDetails(item),
+      });
+    }
+  }
+  return rows;
+}
+
+function normalizeSpaceXsiModels(json) {
+  const modules = Array.isArray(json?.modules) ? json.modules : [];
+  const mod = modules.find((m) => String(m?.module_id || '').toLowerCase() === 'spacexsi');
+  const ops = Array.isArray(mod?.operations)
+    ? mod.operations
+    : modules.flatMap((m) => (Array.isArray(m?.operations) ? m.operations : [])).filter((op) => /^spacexsi/i.test(String(op?.slug || '')));
+  return ops.map((op) => {
+    const id = String(op.slug || op.service_id || '');
+    const parts = [];
+    if (op.service_id) parts.push(String(op.service_id));
+    if (typeof op.credits === 'number') parts.push(`${op.credits} cr`);
+    if (op.tool_name) parts.push(String(op.tool_name));
+    return {
+      provider: 'spacexsi',
+      id,
+      service_id: op.service_id || null,
+      category: String(op.mode || op.tier || 'sync'),
+      name: op.name || null,
+      credits: typeof op.credits === 'number' ? op.credits : null,
+      tool_name: op.tool_name || null,
+      details: parts.join(' | '),
+    };
+  });
+}
+
+async function runModels(rawArgs) {
+  const flags = parseFlagArgs(rawArgs, {
+    valueFlags: ['--provider', '--base-url'],
+    boolFlags: ['--json'],
+  });
+  const providerFilter = String(flags['--provider'] || 'all').toLowerCase();
+  if (!VALID_MODEL_PROVIDERS.has(providerFilter)) {
+    throw new Error(`Invalid --provider "${providerFilter}". Expected one of: all, openai, anthropic, gemini, spacexsi.`);
+  }
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  const asJson = Boolean(flags['--json']);
+
+  const selected = providerFilter === 'all'
+    ? ['openai', 'anthropic', 'gemini', 'spacexsi']
+    : [providerFilter];
+
+  const endpointMap = {
+    openai: { path: '/v1/openai/models', parse: normalizeOpenAiModels },
+    anthropic: { path: '/v1/anthropic/models', parse: (j) => normalizeStructuredProviderModels('anthropic', j, 'messages') },
+    gemini: { path: '/v1/gemini/models', parse: (j) => normalizeStructuredProviderModels('gemini', j, 'generate') },
+    spacexsi: { path: '/v1/modules', parse: normalizeSpaceXsiModels },
+  };
+
+  const results = await Promise.all(
+    selected.map(async (prov) => {
+      const ep = endpointMap[prov];
+      const probe = await probeUrl(`${baseUrl}${ep.path}`, 8000);
+      const ok = probe.ok && probe.json !== null && typeof probe.json === 'object';
+      const models = ok ? ep.parse(probe.json) : [];
+      return [
+        prov,
+        {
+          ok,
+          endpoint: ep.path,
+          status: probe.status,
+          latency_ms: probe.latency_ms,
+          count: models.length,
+          ...(ok ? {} : { error: probe.error || `HTTP ${probe.status || 0}` }),
+          models,
+        },
+      ];
+    })
+  );
+
+  const providers = Object.fromEntries(results);
+  const allModels = results.flatMap(([, r]) => r.models);
+  const ok = results.every(([, r]) => r.ok);
+
+  const payload = {
+    ok,
+    cli_version: CLI_VERSION,
+    base_url: baseUrl,
+    provider_filter: providerFilter,
+    total_count: allModels.length,
+    providers,
+    models: allModels,
+  };
+
+  if (asJson) {
+    out(payload);
+  } else {
+    const tableRows = allModels.map((m) => [m.provider, m.id, m.category || '-', m.details || '-']);
+    if (tableRows.length > 0) {
+      process.stdout.write(formatTable(['PROVIDER', 'MODEL / OPERATION', 'CATEGORY', 'DETAILS'], tableRows) + '\n');
+    } else {
+      process.stdout.write('No models discovered.\n');
+    }
+    const failed = results.filter(([, r]) => !r.ok).map(([p, r]) => `${p} (${r.error || `HTTP ${r.status}`})`);
+    process.stdout.write(`\nTotal: ${allModels.length} entries across ${selected.length} provider(s) from ${baseUrl}\n`);
+    if (failed.length > 0) {
+      process.stdout.write(`Errors: ${failed.join(', ')}\n`);
+    }
+  }
+  return ok;
+}
+
+async function probeMcpRpc(url, method, params, timeoutMs = 8000) {
+  const t0 = Date.now();
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'MCP-Protocol-Version': '2025-06-18',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method,
+        params,
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await res.text();
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch (err) {
+      if (!(err instanceof SyntaxError)) throw err;
+      json = null;
+    }
+    const rpcErr = json?.error ? (json.error.message || JSON.stringify(json.error)) : null;
+    return {
+      reachable: true,
+      status: res.status,
+      ok: res.ok && json !== null && !rpcErr,
+      latency_ms: Date.now() - t0,
+      json,
+      ...(rpcErr ? { error: rpcErr } : {}),
+    };
+  } catch (err) {
+    return {
+      reachable: false,
+      status: 0,
+      ok: false,
+      latency_ms: Date.now() - t0,
+      json: null,
+      error: String(err.message || err),
+    };
+  }
+}
+
+async function runProbe(rawArgs) {
+  const flags = parseFlagArgs(rawArgs, {
+    valueFlags: ['--base-url'],
+    boolFlags: ['--json'],
+  });
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  const asJson = Boolean(flags['--json']);
+  const t0 = Date.now();
+
+  const [health, catalog, modules, mcpSeq] = await Promise.all([
+    probeUrl(`${baseUrl}/v1/health`, 8000),
+    probeUrl(`${baseUrl}/v1/catalog`, 8000),
+    probeUrl(`${baseUrl}/v1/modules`, 8000),
+    (async () => {
+      const init = await probeMcpRpc(`${baseUrl}/mcp`, 'initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'dexmond-cli', version: CLI_VERSION },
+      }, 8000);
+      const tools = await probeMcpRpc(`${baseUrl}/mcp`, 'tools/list', {}, 8000);
+      return { init, tools };
+    })(),
+  ]);
+
+  const totalLatencyMs = Date.now() - t0;
+  const hJson = health.json && typeof health.json === 'object' ? health.json : null;
+  const cJson = catalog.json && typeof catalog.json === 'object' ? catalog.json : null;
+  const mJson = modules.json && typeof modules.json === 'object' ? modules.json : null;
+  const initRes = mcpSeq.init.json?.result && typeof mcpSeq.init.json.result === 'object' ? mcpSeq.init.json.result : null;
+  const toolsList = Array.isArray(mcpSeq.tools.json?.result?.tools) ? mcpSeq.tools.json.result.tools : null;
+
+  const providers = {
+    openai: Boolean(hJson?.openai_provider_enabled ?? hJson?.providers?.openai ?? false),
+    anthropic: Boolean(hJson?.anthropic_provider_enabled ?? hJson?.providers?.anthropic ?? false),
+    gemini: Boolean(hJson?.gemini_provider_enabled ?? hJson?.providers?.gemini ?? false),
+  };
+
+  const serviceCount = typeof cJson?.published_service_count === 'number'
+    ? cJson.published_service_count
+    : (typeof cJson?.total_catalog_services === 'number'
+      ? cJson.total_catalog_services
+      : (Array.isArray(cJson?.services) ? cJson.services.length : null));
+  const totalCatalogServices = typeof cJson?.total_catalog_services === 'number' ? cJson.total_catalog_services : serviceCount;
+  const moduleCount = typeof mJson?.module_count === 'number'
+    ? mJson.module_count
+    : (Array.isArray(mJson?.modules) ? mJson.modules.length : null);
+  const mcpToolCount = toolsList ? toolsList.length : null;
+
+  const healthOk = health.ok && Boolean(hJson) && (hJson.status === 'ok' || hJson.ok === true);
+  const catalogOk = catalog.ok && typeof serviceCount === 'number';
+  const modulesOk = modules.ok && Boolean(mJson) && mJson.ok !== false && typeof moduleCount === 'number';
+  const mcpInitOk = mcpSeq.init.ok && Boolean(initRes);
+  const mcpToolsOk = mcpSeq.tools.ok && typeof mcpToolCount === 'number';
+
+  const healthy = healthOk && catalogOk && modulesOk && mcpInitOk && mcpToolsOk;
+
+  const report = {
+    ok: healthy,
+    status: healthy ? 'healthy' : 'degraded',
+    cli_version: CLI_VERSION,
+    base_url: baseUrl,
+    total_latency_ms: totalLatencyMs,
+    providers,
+    service_count: serviceCount,
+    total_catalog_services: totalCatalogServices,
+    module_count: moduleCount,
+    mcp_tool_count: mcpToolCount,
+    mcp: {
+      protocol_version: initRes?.protocolVersion || null,
+      server_info: initRes?.serverInfo || null,
+      tool_count: mcpToolCount,
+    },
+    checks: {
+      health: {
+        ok: healthOk,
+        status: health.status,
+        latency_ms: health.latency_ms,
+        version: hJson?.version || null,
+        service: hJson?.service || null,
+        ...(health.error ? { error: health.error } : {}),
+      },
+      catalog: {
+        ok: catalogOk,
+        status: catalog.status,
+        latency_ms: catalog.latency_ms,
+        service_count: serviceCount,
+        total_catalog_services: totalCatalogServices,
+        ...(catalog.error ? { error: catalog.error } : {}),
+      },
+      modules: {
+        ok: modulesOk,
+        status: modules.status,
+        latency_ms: modules.latency_ms,
+        module_count: moduleCount,
+        ...(modules.error ? { error: modules.error } : {}),
+      },
+      mcp_initialize: {
+        ok: mcpInitOk,
+        status: mcpSeq.init.status,
+        latency_ms: mcpSeq.init.latency_ms,
+        protocol_version: initRes?.protocolVersion || null,
+        ...(mcpSeq.init.error ? { error: mcpSeq.init.error } : {}),
+      },
+      mcp_tools_list: {
+        ok: mcpToolsOk,
+        status: mcpSeq.tools.status,
+        latency_ms: mcpSeq.tools.latency_ms,
+        tool_count: mcpToolCount,
+        ...(mcpSeq.tools.error ? { error: mcpSeq.tools.error } : {}),
+      },
+    },
+  };
+
+  if (asJson) {
+    out(report);
+  } else {
+    process.stdout.write(`Dexmond Unified API Probe — ${baseUrl} [${healthy ? 'HEALTHY' : 'DEGRADED'}] (${totalLatencyMs}ms)\n\n`);
+    const rows = [
+      ['GET /v1/health', healthOk ? 'PASS' : 'FAIL', String(health.status), `${health.latency_ms}ms`, hJson?.version || health.error || '-'],
+      ['GET /v1/catalog', catalogOk ? 'PASS' : 'FAIL', String(catalog.status), `${catalog.latency_ms}ms`, serviceCount !== null ? `${serviceCount} published services` : (catalog.error || '-')],
+      ['GET /v1/modules', modulesOk ? 'PASS' : 'FAIL', String(modules.status), `${modules.latency_ms}ms`, moduleCount !== null ? `${moduleCount} modules` : (modules.error || '-')],
+      ['POST /mcp (initialize)', mcpInitOk ? 'PASS' : 'FAIL', String(mcpSeq.init.status), `${mcpSeq.init.latency_ms}ms`, initRes?.protocolVersion ? `MCP ${initRes.protocolVersion}` : (mcpSeq.init.error || '-')],
+      ['POST /mcp (tools/list)', mcpToolsOk ? 'PASS' : 'FAIL', String(mcpSeq.tools.status), `${mcpSeq.tools.latency_ms}ms`, mcpToolCount !== null ? `${mcpToolCount} tools` : (mcpSeq.tools.error || '-')],
+    ];
+    process.stdout.write(formatTable(['ENDPOINT', 'STATUS', 'HTTP', 'LATENCY', 'SUMMARY'], rows) + '\n\n');
+    process.stdout.write(
+      `Providers: openai=${providers.openai ? 'enabled' : 'disabled'}, anthropic=${providers.anthropic ? 'enabled' : 'disabled'}, gemini=${providers.gemini ? 'enabled' : 'disabled'}\n`
+    );
+    process.stdout.write(
+      `Counts: services=${serviceCount ?? 'n/a'}, modules=${moduleCount ?? 'n/a'}, mcp_tools=${mcpToolCount ?? 'n/a'}\n`
+    );
+  }
+  return healthy;
 }
 
 async function probeUrl(url, timeoutMs = 4000) {
@@ -171,7 +848,7 @@ async function runDoctor(client) {
   const failed = checks.filter((c) => c.status === 'fail').length;
   return {
     ok: failed === 0,
-    cli_version: '3.9.0',
+    cli_version: CLI_VERSION,
     passed: checks.filter((c) => c.status === 'pass').length,
     warnings: checks.filter((c) => c.status === 'warn').length,
     failed,
@@ -186,7 +863,7 @@ async function runMcpCheck(targetUrl, apiKey) {
     .replace(/\/v1\/mcp$|\/mcp$/, '');
   const u = new DexmondUnifiedClient({ baseUrl: rawBase, apiKey });
   const t0 = Date.now();
-  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.9.0' });
+  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: CLI_VERSION });
   const tools = await u.mcpListTools();
   const secretArgRe = /^(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|private[_-]?key)$/i;
   const missingAnnotations = [];
@@ -224,9 +901,15 @@ async function runMcpCheck(targetUrl, apiKey) {
 
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log(`Dexmond CLI v3.9.0 — Operational Infrastructure for AI Agents
+    console.log(`Dexmond CLI v${CLI_VERSION} — Operational Infrastructure for AI Agents
 Setup & Diagnostics:
   dexmond init --key dx_live_... [--base https://dexmond.com]
+  dexmond init-mcp [--client cursor|claude|vscode|windsurf] [--mode hosted|stdio] [--write]
+                                   Generate (or safely merge) Grade-A MCP config (zero literal keys)
+  dexmond models [--provider all|openai|anthropic|gemini|spacexsi] [--base-url <url>] [--json]
+                                   List public AI provider models & SpaceXSI operations (no key needed)
+  dexmond probe [--base-url <url>] [--json]
+                                   Probe Unified API health, catalog, modules & Streamable-HTTP MCP
   dexmond doctor                   Verify Node runtime, API key, live modules & loopback bridges
   dexmond modules [module_id]      Discover verified commercial modules & safety classifications
   dexmond mcp-check [url]          Verify a Streamable-HTTP MCP server (annotations & key-leak audit)
@@ -257,6 +940,23 @@ Engineering, Compliance & Analytics:
 Jobs & Universal Caller:
   dexmond jobs [job-uuid]          List or inspect Tier-B async worker jobs
   dexmond call <svc> <op> '<json>' Invoke any Dexmond commercial API operation`);
+    return;
+  }
+
+  if (cmd === 'init-mcp') {
+    runInitMcp(args);
+    return;
+  }
+
+  if (cmd === 'models') {
+    const ok = await runModels(args);
+    if (!ok) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'probe') {
+    const healthy = await runProbe(args);
+    if (!healthy) process.exitCode = 1;
     return;
   }
 
