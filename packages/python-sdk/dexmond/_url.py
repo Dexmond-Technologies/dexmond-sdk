@@ -47,8 +47,8 @@ def _parse_numeric_ipv4(raw: str) -> ipaddress.IPv4Address | None:
             if 0 <= val <= 0xFFFFFFFF:
                 return ipaddress.IPv4Address(val)
         except ValueError:
-            return ipaddress.IPv4Address("0.0.0.0")
-        return ipaddress.IPv4Address("0.0.0.0")
+            return ipaddress.IPv4Address(0)
+        return ipaddress.IPv4Address(0)
 
     parts = raw.split(".")
     if 2 <= len(parts) <= 4 and all(re.fullmatch(r"(?:0x[0-9a-f]+|0[0-7]*|\d+)", p, re.IGNORECASE) for p in parts):
@@ -62,9 +62,9 @@ def _parse_numeric_ipv4(raw: str) -> ipaddress.IPv4Address | None:
                 else:
                     n = int(p, 10)
             except ValueError:
-                return ipaddress.IPv4Address("0.0.0.0")
+                return ipaddress.IPv4Address(0)
             if n < 0:
-                return ipaddress.IPv4Address("0.0.0.0")
+                return ipaddress.IPv4Address(0)
             nums.append(n)
         if len(nums) == 4 and all(n <= 255 for n in nums):
             return ipaddress.IPv4Address((nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3])
@@ -72,7 +72,7 @@ def _parse_numeric_ipv4(raw: str) -> ipaddress.IPv4Address | None:
             return ipaddress.IPv4Address((nums[0] << 24) | (nums[1] << 16) | nums[2])
         if len(nums) == 2 and nums[0] <= 255 and nums[1] <= 0xFFFFFF:
             return ipaddress.IPv4Address((nums[0] << 24) | nums[1])
-        return ipaddress.IPv4Address("0.0.0.0")
+        return ipaddress.IPv4Address(0)
     return None
 
 

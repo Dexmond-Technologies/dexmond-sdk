@@ -945,7 +945,9 @@ def _collect_cloudcut_terraform_files(target_arg: str) -> Tuple[List[Dict[str, s
     if os.path.isabs(raw_target):
         abs_target = os.path.abspath(raw_target)
         p_abs = Path(abs_target)
-        darwin_sys_links = {"/tmp", "/var", "/etc"} if sys.platform == "darwin" else set()
+        darwin_sys_links = (
+            {os.path.join(os.sep, d) for d in ("tmp", "var", "etc")} if sys.platform == "darwin" else set()
+        )
         walk_p = Path(p_abs.anchor)
         for seg in p_abs.parts[1:]:
             walk_p = walk_p / seg
