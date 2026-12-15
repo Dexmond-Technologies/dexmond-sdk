@@ -1,7 +1,9 @@
-"""Zero-dependency Python CLI (`dexmond-py`) for the Dexmond Commercial API Platform."""
+"""Zero-dependency Python CLI (`dexmond-py`) for the Dexmond Commercial & Unified API Platform."""
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
+import errno
 import json
 import os
 import platform
@@ -12,14 +14,646 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import __version__
-from ._url import _validate_http_url
+from ._url import _validate_http_url, _validate_safe_base_url
 from .client import DexmondAPIError, DexmondClient
 from .unified import DexmondUnifiedClient
 
 USER_AGENT = f"dexmond-sdk-python/{__version__}"
+HOSTED_MCP_URL = "https://api.dexmond.com/mcp"
+PINNED_MCP_SERVER_SPEC = "@dexmond/mcp-server@2.8.0"
+DEFAULT_UNIFIED_URL = "https://api.dexmond.com"
+
+MCP_CLIENT_TARGETS: Dict[str, Tuple[str, str]] = {
+    "cursor": (".cursor/mcp.json", "mcpServers"),
+    "claude": (".mcp.json", "mcpServers"),
+    "vscode": (".vscode/mcp.json", "servers"),
+    "windsurf": (".windsurf/mcp.json", "mcpServers"),
+}
+
+VALID_MODEL_PROVIDERS = frozenset({"all", "openai", "anthropic", "gemini", "spacexsi"})
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _format_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
+    str_rows = [[str(r[idx] if idx < len(r) and r[idx] is not None else "") for idx in range(len(headers))] for r in rows]
+    widths = [
+        max([len(h)] + [len(r[idx]) for r in str_rows])
+        for idx, h in enumerate(headers)
+    ]
+
+    def _pad(cols: Sequence[str]) -> str:
+        return "  ".join(cols[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+
+    sep = "  ".join("-" * w for w in widths)
+    lines = [_pad(list(headers)), sep, *(_pad(r) for r in str_rows)]
+    return "\n".join(lines)
+
+
+def _build_mcp_server_entry(client: str, mode: str) -> Dict[str, Any]:
+    if mode == "hosted":
+        base_headers = {"Authorization": "Bearer ${DEXMOND_API_KEY}"}
+        if client == "windsurf":
+            return {"serverUrl": HOSTED_MCP_URL, "headers": base_headers}
+        if client in ("claude", "vscode"):
+            return {"type": "http", "url": HOSTED_MCP_URL, "headers": base_headers}
+        return {"url": HOSTED_MCP_URL, "headers": base_headers}
+
+    stdio_entry: Dict[str, Any] = {
+        "command": "npx",
+        "args": ["-y", PINNED_MCP_SERVER_SPEC],
+        "env": {
+            "DEXMOND_API_KEY": "${DEXMOND_API_KEY}",
+        },
+    }
+    if client == "vscode":
+        return {"type": "stdio", **stdio_entry}
+    return stdio_entry
+
+
+def _write_mcp_config_safely(rel_path: str, root_key: str, entry: Dict[str, Any]) -> Dict[str, Any]:
+    cwd_real = os.path.realpath(os.getcwd())
+    segments = [s for s in rel_path.split("/") if s]
+    if not segments or any(s in (".", "..") or "\\" in s or "/" in s for s in segments):
+        raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Refusing unsafe MCP config path "{rel_path}".')
+
+    full_path = os.path.abspath(os.path.join(cwd_real, *segments))
+    try:
+        common = os.path.commonpath([cwd_real, full_path])
+    except ValueError as exc:
+        raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Target "{rel_path}" escapes current working directory.') from exc
+    if common != cwd_real or full_path == cwd_real:
+        raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Target "{rel_path}" escapes current working directory.')
+
+    # Inspect every parent directory segment with islink + lstat (catches live AND dangling symlinks)
+    walk = cwd_real
+    for dir_seg in segments[:-1]:
+        walk = os.path.join(walk, dir_seg)
+        if os.path.islink(walk):
+            raise ValueError(f'SYMLINK_REFUSED: Refusing to traverse symlink directory "{dir_seg}".')
+        try:
+            st = os.lstat(walk)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError(f'SYMLINK_REFUSED: Refusing to traverse symlink directory "{dir_seg}".')
+            if not stat.S_ISDIR(st.st_mode):
+                raise ValueError(f'INVALID_TARGET: Path component "{dir_seg}" exists and is not a directory.')
+
+    # Inspect target file itself with islink + lstat (catches live AND dangling symlinks)
+    if os.path.islink(full_path):
+        raise ValueError(f'SYMLINK_REFUSED: Refusing to write to symlink "{rel_path}".')
+    try:
+        target_stat = os.lstat(full_path)
+    except FileNotFoundError:
+        target_stat = None
+    if target_stat is not None:
+        if stat.S_ISLNK(target_stat.st_mode):
+            raise ValueError(f'SYMLINK_REFUSED: Refusing to write to symlink "{rel_path}".')
+        if not stat.S_ISREG(target_stat.st_mode):
+            raise ValueError(f'INVALID_TARGET: "{rel_path}" exists and is not a regular file.')
+
+    parent_dir = os.path.dirname(full_path)
+    os.makedirs(parent_dir, exist_ok=True)
+    parent_real = os.path.realpath(parent_dir)
+    try:
+        parent_common = os.path.commonpath([cwd_real, parent_real])
+    except ValueError as exc:
+        raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Resolved directory for "{rel_path}" escapes working directory.') from exc
+    if parent_common != cwd_real:
+        raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Resolved directory for "{rel_path}" escapes working directory.')
+
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    existed = target_stat is not None
+    merged: Dict[str, Any] = {root_key: {"dexmond": entry}}
+    preserved_servers: List[str] = []
+
+    if existed:
+        try:
+            rfd = os.open(full_path, os.O_RDONLY | no_follow)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError(f'SYMLINK_REFUSED: Refusing to read symlink "{rel_path}".') from exc
+            raise
+        with os.fdopen(rfd, "r", encoding="utf-8") as rfh:
+            raw = rfh.read()
+        try:
+            existing = json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError as exc:
+            raise ValueError(f'INVALID_EXISTING_CONFIG: Cannot merge into unreadable JSON "{rel_path}": {exc}') from exc
+        if not isinstance(existing, dict):
+            raise ValueError(f'INVALID_EXISTING_CONFIG: Expected top-level JSON object in "{rel_path}".')
+        existing_section = existing.get(root_key)
+        if existing_section is not None and not isinstance(existing_section, dict):
+            raise ValueError(f'INVALID_EXISTING_CONFIG: Expected "{root_key}" in "{rel_path}" to be a JSON object.')
+        prior_map = dict(existing_section) if existing_section else {}
+        preserved_servers = [k for k in prior_map.keys() if k != "dexmond"]
+        merged = {
+            **existing,
+            root_key: {
+                **prior_map,
+                "dexmond": entry,
+            },
+        }
+
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | no_follow
+    payload_bytes = (json.dumps(merged, indent=2) + "\n").encode("utf-8")
+    try:
+        wfd = os.open(full_path, flags, 0o644)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f'SYMLINK_REFUSED: Refusing to write to symlink "{rel_path}".') from exc
+        raise
+    with os.fdopen(wfd, "wb") as wfh:
+        wfh.write(payload_bytes)
+
+    return {
+        "merged": merged,
+        "existed": existed,
+        "preserved_servers": preserved_servers,
+    }
+
+
+def _run_init_mcp(client_arg: Optional[str], mode_arg: Optional[str], should_write: bool) -> Dict[str, Any]:
+    client = (client_arg or "cursor").strip().lower()
+    mode = (mode_arg or "hosted").strip().lower()
+    if client not in MCP_CLIENT_TARGETS:
+        raise ValueError(f'Invalid --client "{client}". Expected one of: cursor, claude, vscode, windsurf.')
+    if mode not in ("hosted", "stdio"):
+        raise ValueError(f'Invalid --mode "{mode}". Expected one of: hosted, stdio.')
+
+    rel_path, root_key = MCP_CLIENT_TARGETS[client]
+    entry = _build_mcp_server_entry(client, mode)
+    if not should_write:
+        return {root_key: {"dexmond": entry}}
+
+    result = _write_mcp_config_safely(rel_path, root_key, entry)
+    return {
+        "ok": True,
+        "action": "written",
+        "client": client,
+        "mode": mode,
+        "path": rel_path,
+        "merged": result["existed"],
+        "preserved_servers": result["preserved_servers"],
+        "config": result["merged"],
+    }
+
+
+def _normalize_openai_models(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    source = str(data.get("source") or "")
+    models_field = data.get("models")
+    if isinstance(models_field, dict):
+        for category, items in models_field.items():
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if isinstance(item, str):
+                    mid = item
+                elif isinstance(item, dict):
+                    mid = str(item.get("id") or item.get("name") or "")
+                else:
+                    mid = ""
+                if not mid:
+                    continue
+                rows.append({
+                    "provider": "openai",
+                    "id": mid,
+                    "category": str(category),
+                    "details": source or "allowlist",
+                })
+        return rows
+
+    arr = models_field if isinstance(models_field, list) else (data.get("data") if isinstance(data.get("data"), list) else [])
+    for item in arr:
+        if isinstance(item, str):
+            rows.append({"provider": "openai", "id": item, "category": "default", "details": source})
+        elif isinstance(item, dict) and (item.get("id") or item.get("name")):
+            rows.append({
+                "provider": "openai",
+                "id": str(item.get("id") or item.get("name")),
+                "category": str(item.get("category") or item.get("modality") or item.get("tier") or "default"),
+                "details": str(item.get("status") or source),
+            })
+    return rows
+
+
+def _format_context_details(item: Dict[str, Any]) -> str:
+    parts: List[str] = []
+    cw = item.get("context_window")
+    if _is_number(cw) and cw > 0:
+        parts.append(f"ctx={round(cw / 1000)}k")
+    mot = item.get("max_output_tokens")
+    if _is_number(mot) and mot > 0:
+        parts.append(f"out={round(mot / 1000)}k")
+    if item.get("status"):
+        parts.append(str(item["status"]))
+    return " ".join(parts)
+
+
+def _normalize_structured_provider_models(
+    provider: str,
+    data: Dict[str, Any],
+    default_category: str,
+) -> List[Dict[str, Any]]:
+    models_field = data.get("models")
+    arr = models_field if isinstance(models_field, list) else (data.get("data") if isinstance(data.get("data"), list) else [])
+    rows: List[Dict[str, Any]] = []
+    for item in arr:
+        if isinstance(item, str):
+            rows.append({"provider": provider, "id": item, "category": default_category, "details": ""})
+        elif isinstance(item, dict) and (item.get("id") or item.get("name")):
+            cw = item.get("context_window")
+            mot = item.get("max_output_tokens")
+            rows.append({
+                "provider": provider,
+                "id": str(item.get("id") or item.get("name")),
+                "category": str(item.get("modality") or item.get("tier") or item.get("family") or default_category),
+                "context_window": cw if _is_number(cw) else None,
+                "max_output_tokens": mot if _is_number(mot) else None,
+                "status": str(item["status"]) if item.get("status") else None,
+                "details": _format_context_details(item),
+            })
+    return rows
+
+
+def _normalize_spacexsi_models(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    modules = data.get("modules") if isinstance(data.get("modules"), list) else []
+    mod = next(
+        (m for m in modules if isinstance(m, dict) and str(m.get("module_id") or "").lower() == "spacexsi"),
+        None,
+    )
+    if isinstance(mod, dict) and isinstance(mod.get("operations"), list):
+        ops = mod["operations"]
+    else:
+        ops = [
+            op
+            for m in modules
+            if isinstance(m, dict) and isinstance(m.get("operations"), list)
+            for op in m["operations"]
+            if isinstance(op, dict) and str(op.get("slug") or "").lower().startswith("spacexsi")
+        ]
+    rows: List[Dict[str, Any]] = []
+    for op in ops:
+        if not isinstance(op, dict):
+            continue
+        oid = str(op.get("slug") or op.get("service_id") or "")
+        parts: List[str] = []
+        if op.get("service_id"):
+            parts.append(str(op["service_id"]))
+        credits_val = op.get("credits")
+        if _is_number(credits_val):
+            parts.append(f"{credits_val} cr")
+        if op.get("tool_name"):
+            parts.append(str(op["tool_name"]))
+        rows.append({
+            "provider": "spacexsi",
+            "id": oid,
+            "service_id": op.get("service_id"),
+            "category": str(op.get("mode") or op.get("tier") or "sync"),
+            "name": op.get("name"),
+            "credits": credits_val if _is_number(credits_val) else None,
+            "tool_name": op.get("tool_name"),
+            "details": " | ".join(parts),
+        })
+    return rows
+
+
+def _probe_mcp_rpc(url: str, method: str, params: Dict[str, Any], timeout: float = 8.0) -> Dict[str, Any]:
+    validated_url = _validate_http_url(url)
+    t0 = time.monotonic()
+    body = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": method,
+        "params": params,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        validated_url,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "MCP-Protocol-Version": "2025-06-18",
+            "User-Agent": USER_AGENT,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+            raw = resp.read().decode("utf-8", errors="replace")
+            parsed = None
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = None
+            rpc_err = None
+            if isinstance(parsed, dict) and parsed.get("error"):
+                err_obj = parsed["error"]
+                rpc_err = err_obj.get("message") if isinstance(err_obj, dict) and err_obj.get("message") else json.dumps(err_obj)
+            res: Dict[str, Any] = {
+                "reachable": True,
+                "status": resp.status,
+                "ok": (200 <= resp.status < 300) and parsed is not None and not rpc_err,
+                "latency_ms": int((time.monotonic() - t0) * 1000),
+                "json": parsed,
+            }
+            if rpc_err:
+                res["error"] = str(rpc_err)
+            return res
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        parsed = None
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+        return {
+            "reachable": True,
+            "status": exc.code,
+            "ok": False,
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "json": parsed,
+            "error": str(exc),
+        }
+    except Exception as exc:
+        return {
+            "reachable": False,
+            "status": 0,
+            "ok": False,
+            "latency_ms": int((time.monotonic() - t0) * 1000),
+            "json": None,
+            "error": str(exc),
+        }
+
+
+def _run_models(provider_arg: Optional[str], raw_base_url: Optional[str], as_json: bool) -> bool:
+    provider_filter = (provider_arg or "all").strip().lower()
+    if provider_filter not in VALID_MODEL_PROVIDERS:
+        raise ValueError(
+            f'Invalid --provider "{provider_filter}". Expected one of: all, openai, anthropic, gemini, spacexsi.'
+        )
+    base_url = _validate_safe_base_url(
+        raw_base_url or os.environ.get("DEXMOND_UNIFIED_API_URL") or DEFAULT_UNIFIED_URL,
+        "--base-url",
+    )
+    selected = ["openai", "anthropic", "gemini", "spacexsi"] if provider_filter == "all" else [provider_filter]
+
+    endpoint_map: Dict[str, Tuple[str, Callable[[Dict[str, Any]], List[Dict[str, Any]]]]] = {
+        "openai": ("/v1/openai/models", _normalize_openai_models),
+        "anthropic": ("/v1/anthropic/models", lambda j: _normalize_structured_provider_models("anthropic", j, "messages")),
+        "gemini": ("/v1/gemini/models", lambda j: _normalize_structured_provider_models("gemini", j, "generate")),
+        "spacexsi": ("/v1/modules", _normalize_spacexsi_models),
+    }
+
+    def _fetch_provider(prov: str) -> Tuple[str, Dict[str, Any]]:
+        ep_path, parse_fn = endpoint_map[prov]
+        probe = _probe_url(f"{base_url}{ep_path}", timeout=8.0)
+        pj = probe.get("json")
+        prov_ok = bool(probe["ok"] and isinstance(pj, dict))
+        models = parse_fn(pj) if prov_ok and isinstance(pj, dict) else []
+        entry: Dict[str, Any] = {
+            "ok": prov_ok,
+            "endpoint": ep_path,
+            "status": probe["status"],
+            "latency_ms": probe["latency_ms"],
+            "count": len(models),
+            "models": models,
+        }
+        if not prov_ok:
+            entry["error"] = probe.get("error") or f"HTTP {probe['status']}"
+        return prov, entry
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        results = list(pool.map(_fetch_provider, selected))
+
+    providers = dict(results)
+    all_models = [m for _, r in results for m in r["models"]]
+    ok = all(r["ok"] for _, r in results)
+
+    payload = {
+        "ok": ok,
+        "cli_version": __version__,
+        "base_url": base_url,
+        "provider_filter": provider_filter,
+        "total_count": len(all_models),
+        "providers": providers,
+        "models": all_models,
+    }
+
+    if as_json:
+        print(json.dumps(payload, indent=2))
+    else:
+        table_rows = [[m["provider"], m["id"], m.get("category") or "-", m.get("details") or "-"] for m in all_models]
+        if table_rows:
+            print(_format_table(["PROVIDER", "MODEL / OPERATION", "CATEGORY", "DETAILS"], table_rows))
+        else:
+            print("No models discovered.")
+        failed = [
+            f"{p} ({r['error'] if r.get('error') else 'HTTP ' + str(r['status'])})"
+            for p, r in results
+            if not r["ok"]
+        ]
+        print(f"\nTotal: {len(all_models)} entries across {len(selected)} provider(s) from {base_url}")
+        if failed:
+            print(f"Errors: {', '.join(failed)}")
+    return ok
+
+
+def _run_probe(raw_base_url: Optional[str], as_json: bool) -> bool:
+    base_url = _validate_safe_base_url(
+        raw_base_url or os.environ.get("DEXMOND_UNIFIED_API_URL") or DEFAULT_UNIFIED_URL,
+        "--base-url",
+    )
+    t0 = time.monotonic()
+
+    def _run_mcp_seq() -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        init_res = _probe_mcp_rpc(
+            f"{base_url}/mcp",
+            "initialize",
+            {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "dexmond-py-cli", "version": __version__},
+            },
+            timeout=8.0,
+        )
+        tools_res = _probe_mcp_rpc(f"{base_url}/mcp", "tools/list", {}, timeout=8.0)
+        return init_res, tools_res
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        f_health = pool.submit(_probe_url, f"{base_url}/v1/health", 8.0)
+        f_catalog = pool.submit(_probe_url, f"{base_url}/v1/catalog", 8.0)
+        f_modules = pool.submit(_probe_url, f"{base_url}/v1/modules", 8.0)
+        f_mcp = pool.submit(_run_mcp_seq)
+        health = f_health.result()
+        catalog = f_catalog.result()
+        modules = f_modules.result()
+        mcp_init, mcp_tools = f_mcp.result()
+
+    total_latency_ms = int((time.monotonic() - t0) * 1000)
+    h_json = health.get("json") if isinstance(health.get("json"), dict) else None
+    c_json = catalog.get("json") if isinstance(catalog.get("json"), dict) else None
+    m_json = modules.get("json") if isinstance(modules.get("json"), dict) else None
+
+    init_json = mcp_init.get("json") if isinstance(mcp_init.get("json"), dict) else None
+    init_res = init_json.get("result") if (init_json and isinstance(init_json.get("result"), dict)) else None
+
+    tools_json = mcp_tools.get("json") if isinstance(mcp_tools.get("json"), dict) else None
+    tools_result = tools_json.get("result") if (tools_json and isinstance(tools_json.get("result"), dict)) else None
+    tools_list = tools_result.get("tools") if (tools_result and isinstance(tools_result.get("tools"), list)) else None
+
+    def _provider_flag(key: str, nested_key: str) -> bool:
+        if not h_json:
+            return False
+        if h_json.get(key) is not None:
+            return bool(h_json.get(key))
+        nested = h_json.get("providers")
+        if isinstance(nested, dict) and nested.get(nested_key) is not None:
+            return bool(nested.get(nested_key))
+        return False
+
+    providers = {
+        "openai": _provider_flag("openai_provider_enabled", "openai"),
+        "anthropic": _provider_flag("anthropic_provider_enabled", "anthropic"),
+        "gemini": _provider_flag("gemini_provider_enabled", "gemini"),
+    }
+
+    service_count: Optional[int] = None
+    if c_json:
+        if _is_number(c_json.get("published_service_count")):
+            service_count = int(c_json["published_service_count"])
+        elif _is_number(c_json.get("total_catalog_services")):
+            service_count = int(c_json["total_catalog_services"])
+        elif isinstance(c_json.get("services"), list):
+            service_count = len(c_json["services"])
+
+    total_catalog_services = (
+        int(c_json["total_catalog_services"])
+        if (c_json and _is_number(c_json.get("total_catalog_services")))
+        else service_count
+    )
+
+    module_count: Optional[int] = None
+    if m_json:
+        if _is_number(m_json.get("module_count")):
+            module_count = int(m_json["module_count"])
+        elif isinstance(m_json.get("modules"), list):
+            module_count = len(m_json["modules"])
+
+    mcp_tool_count = len(tools_list) if tools_list is not None else None
+
+    health_ok = bool(health["ok"] and h_json and (h_json.get("status") == "ok" or h_json.get("ok") is True))
+    catalog_ok = bool(catalog["ok"] and _is_number(service_count))
+    modules_ok = bool(modules["ok"] and m_json and m_json.get("ok") is not False and _is_number(module_count))
+    mcp_init_ok = bool(mcp_init["ok"] and init_res is not None)
+    mcp_tools_ok = bool(mcp_tools["ok"] and _is_number(mcp_tool_count))
+
+    healthy = health_ok and catalog_ok and modules_ok and mcp_init_ok and mcp_tools_ok
+
+    def _with_err(base_dict: Dict[str, Any], probe_dict: Dict[str, Any]) -> Dict[str, Any]:
+        if probe_dict.get("error"):
+            base_dict["error"] = probe_dict["error"]
+        return base_dict
+
+    report = {
+        "ok": healthy,
+        "status": "healthy" if healthy else "degraded",
+        "cli_version": __version__,
+        "base_url": base_url,
+        "total_latency_ms": total_latency_ms,
+        "providers": providers,
+        "service_count": service_count,
+        "total_catalog_services": total_catalog_services,
+        "module_count": module_count,
+        "mcp_tool_count": mcp_tool_count,
+        "mcp": {
+            "protocol_version": init_res.get("protocolVersion") if init_res else None,
+            "server_info": init_res.get("serverInfo") if init_res else None,
+            "tool_count": mcp_tool_count,
+        },
+        "checks": {
+            "health": _with_err(
+                {
+                    "ok": health_ok,
+                    "status": health["status"],
+                    "latency_ms": health["latency_ms"],
+                    "version": h_json.get("version") if h_json else None,
+                    "service": h_json.get("service") if h_json else None,
+                },
+                health,
+            ),
+            "catalog": _with_err(
+                {
+                    "ok": catalog_ok,
+                    "status": catalog["status"],
+                    "latency_ms": catalog["latency_ms"],
+                    "service_count": service_count,
+                    "total_catalog_services": total_catalog_services,
+                },
+                catalog,
+            ),
+            "modules": _with_err(
+                {
+                    "ok": modules_ok,
+                    "status": modules["status"],
+                    "latency_ms": modules["latency_ms"],
+                    "module_count": module_count,
+                },
+                modules,
+            ),
+            "mcp_initialize": _with_err(
+                {
+                    "ok": mcp_init_ok,
+                    "status": mcp_init["status"],
+                    "latency_ms": mcp_init["latency_ms"],
+                    "protocol_version": init_res.get("protocolVersion") if init_res else None,
+                },
+                mcp_init,
+            ),
+            "mcp_tools_list": _with_err(
+                {
+                    "ok": mcp_tools_ok,
+                    "status": mcp_tools["status"],
+                    "latency_ms": mcp_tools["latency_ms"],
+                    "tool_count": mcp_tool_count,
+                },
+                mcp_tools,
+            ),
+        },
+    }
+
+    if as_json:
+        print(json.dumps(report, indent=2))
+    else:
+        badge = "HEALTHY" if healthy else "DEGRADED"
+        print(f"Dexmond Unified API Probe — {base_url} [{badge}] ({total_latency_ms}ms)\n")
+        rows = [
+            ["GET /v1/health", "PASS" if health_ok else "FAIL", str(health["status"]), f"{health['latency_ms']}ms", (h_json.get("version") if h_json else None) or health.get("error") or "-"],
+            ["GET /v1/catalog", "PASS" if catalog_ok else "FAIL", str(catalog["status"]), f"{catalog['latency_ms']}ms", f"{service_count} published services" if service_count is not None else (catalog.get("error") or "-")],
+            ["GET /v1/modules", "PASS" if modules_ok else "FAIL", str(modules["status"]), f"{modules['latency_ms']}ms", f"{module_count} modules" if module_count is not None else (modules.get("error") or "-")],
+            ["POST /mcp (initialize)", "PASS" if mcp_init_ok else "FAIL", str(mcp_init["status"]), f"{mcp_init['latency_ms']}ms", f"MCP {init_res['protocolVersion']}" if (init_res and init_res.get("protocolVersion")) else (mcp_init.get("error") or "-")],
+            ["POST /mcp (tools/list)", "PASS" if mcp_tools_ok else "FAIL", str(mcp_tools["status"]), f"{mcp_tools['latency_ms']}ms", f"{mcp_tool_count} tools" if mcp_tool_count is not None else (mcp_tools.get("error") or "-")],
+        ]
+        print(_format_table(["ENDPOINT", "STATUS", "HTTP", "LATENCY", "SUMMARY"], rows))
+        print(
+            f"\nProviders: openai={'enabled' if providers['openai'] else 'disabled'}, "
+            f"anthropic={'enabled' if providers['anthropic'] else 'disabled'}, "
+            f"gemini={'enabled' if providers['gemini'] else 'disabled'}"
+        )
+        print(
+            f"Counts: services={service_count if service_count is not None else 'n/a'}, "
+            f"modules={module_count if module_count is not None else 'n/a'}, "
+            f"mcp_tools={mcp_tool_count if mcp_tool_count is not None else 'n/a'}"
+        )
+    return healthy
 
 
 def _read_text(value: Optional[str], file_path: Optional[str]) -> str:
@@ -252,6 +886,65 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--base-url", default=None, help="Override API base URL (default: https://dexmond.com)")
 
     sub = parser.add_subparsers(dest="cmd", required=True)
+    p_init_mcp = sub.add_parser(
+        "init-mcp",
+        help="Generate (or safely merge) Grade-A MCP client config with ${DEXMOND_API_KEY} placeholder",
+    )
+    p_init_mcp.add_argument(
+        "--client",
+        default="cursor",
+        help="Target MCP client: cursor, claude, vscode, windsurf (default: cursor)",
+    )
+    p_init_mcp.add_argument(
+        "--mode",
+        default="hosted",
+        help="MCP transport mode: hosted or stdio (default: hosted)",
+    )
+    p_init_mcp.add_argument(
+        "--write",
+        action="store_true",
+        help="Safely merge into the client MCP config file inside the current working directory",
+    )
+
+    p_models = sub.add_parser(
+        "models",
+        help="List public AI provider models & SpaceXSI operations from Unified API (no key required)",
+    )
+    p_models.add_argument(
+        "--provider",
+        default="all",
+        help="Provider filter: all, openai, anthropic, gemini, spacexsi (default: all)",
+    )
+    p_models.add_argument(
+        "--base-url",
+        dest="sub_base_url",
+        default=None,
+        help="Override Unified API base URL (https:// or http:// loopback; default: https://api.dexmond.com)",
+    )
+    p_models.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+
+    p_probe = sub.add_parser(
+        "probe",
+        help="Probe Unified API /v1/health, /v1/catalog, /v1/modules & Streamable-HTTP POST /mcp",
+    )
+    p_probe.add_argument(
+        "--base-url",
+        dest="sub_base_url",
+        default=None,
+        help="Override Unified API base URL (https:// or http:// loopback; default: https://api.dexmond.com)",
+    )
+    p_probe.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+
     sub.add_parser("doctor", help="Verify Python runtime, API key, live module discovery, Unified API & local loopback bridges")
 
     p_mods = sub.add_parser("modules", help="Discover live Dexmond operational modules & safety classifications (no key required)")
@@ -288,6 +981,35 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_hash.add_argument("digest", help="Hex MD5, SHA-1, or SHA-256 digest")
 
     args = parser.parse_args(argv)
+
+    if args.cmd == "init-mcp":
+        try:
+            report = _run_init_mcp(args.client, args.mode, args.write)
+        except ValueError as exc:
+            sys.stderr.write(f"Invalid input: {exc}\n")
+            return 2
+        except OSError as exc:
+            sys.stderr.write(f"Filesystem error: {exc}\n")
+            return 1
+        print(json.dumps(report, indent=2))
+        return 0
+
+    if args.cmd == "models":
+        try:
+            ok = _run_models(args.provider, args.sub_base_url or args.base_url, args.as_json)
+        except ValueError as exc:
+            sys.stderr.write(f"Invalid input: {exc}\n")
+            return 2
+        return 0 if ok else 1
+
+    if args.cmd == "probe":
+        try:
+            healthy = _run_probe(args.sub_base_url or args.base_url, args.as_json)
+        except ValueError as exc:
+            sys.stderr.write(f"Invalid input: {exc}\n")
+            return 2
+        return 0 if healthy else 1
+
     try:
         client = DexmondClient(api_key=args.api_key, base_url=args.base_url)
     except ValueError as exc:

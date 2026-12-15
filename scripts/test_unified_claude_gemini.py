@@ -147,7 +147,7 @@ SYNTHETIC_ANTHROPIC_KEY = "unit_" + "py_anthropic_byok_001"
 SYNTHETIC_GEMINI_KEY = "unit_" + "py_gemini_byok_001"
 
 try:
-    assert dexmond.__version__ == "3.9.0"
+    assert dexmond.__version__ == "3.10.0"
 
     base_url = f"http://127.0.0.1:{port}"
     pub_client = DexmondUnifiedClient(base_url=base_url)
@@ -155,8 +155,8 @@ try:
 
     # 1. Version bump check on mcp_initialize & User-Agent
     init_res = pub_client.mcp_initialize()
-    assert init_res["echoClientInfo"]["version"] == "3.9.0"
-    assert received[-1]["headers"]["user-agent"] == "dexmond-sdk-python/3.9.0"
+    assert init_res["echoClientInfo"]["version"] == "3.10.0"
+    assert received[-1]["headers"]["user-agent"] == "dexmond-sdk-python/3.10.0"
 
     # 2. Public Anthropic discovery & health endpoints
     a_caps = pub_client.anthropic_capabilities()

@@ -138,7 +138,7 @@ SYNTHETIC_OPENAI_KEY = "unit_" + "py_openai_byok_001"
 SYNTHETIC_XAI_KEY = "unit_" + "py_xai_byok_001"
 
 try:
-    assert dexmond.__version__ == "3.9.0"
+    assert dexmond.__version__ == "3.10.0"
 
     base_url = f"http://127.0.0.1:{port}"
     pub_client = DexmondUnifiedClient(base_url=base_url)
@@ -146,8 +146,8 @@ try:
 
     # 1. Version bump check on mcp_initialize & User-Agent
     init_res = pub_client.mcp_initialize()
-    assert init_res["echoClientInfo"]["version"] == "3.9.0"
-    assert received[-1]["headers"]["user-agent"] == "dexmond-sdk-python/3.9.0"
+    assert init_res["echoClientInfo"]["version"] == "3.10.0"
+    assert received[-1]["headers"]["user-agent"] == "dexmond-sdk-python/3.10.0"
 
     # 2. Public OpenAI discovery & health endpoints
     caps = pub_client.openai_capabilities()
