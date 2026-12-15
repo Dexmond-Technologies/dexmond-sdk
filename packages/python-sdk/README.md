@@ -37,6 +37,8 @@ print(guard, dlp, sql)
 
 ## EU Sovereign Runtime AI & MCP Proxy (`v3.7.0`)
 
+> **Network transit note:** The `api.dexmond.com` serverless backend executes PII/secret redaction in **AWS `eu-north-1` (Stockholm)**, fronted by Cloudflare's global Anycast edge (TLS termination/proxy routing may traverse non-EU edge PoPs prior to Stockholm). Redacted BYOK upstream LLM calls route to your selected provider endpoint.
+
 ```python
 import os
 from dexmond.unified import DexmondUnifiedClient
