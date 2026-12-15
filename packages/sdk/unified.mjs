@@ -6,6 +6,8 @@
  *   - GET  /v1/tools?format=openai|claude|gemini|mcp (fetchTools)
  *   - GET  /v1/billing/economics (getBillingEconomics)
  *   - POST /v1/execute, POST /v1/jobs, GET /v1/jobs/:id, POST /v1/execute/pipeline
+ *   - OpenAI Provider & Shield Responses (/v1/openai/*, /v1/shield/responses; I-21..I-26)
+ *   - SpaceXSI BYOK Connectors (I-11..I-20 via /v1/execute with X-XAI-Key / X-Upstream-Api-Key)
  *   - Typed v1.4 helpers:
  *       B-12 pilot-release-verify      (verifyPilotRelease)
  *       B-13 android-apk-inspect       (inspectApk)
@@ -19,6 +21,122 @@ import { DexmondError } from './errors.mjs';
 export const DEFAULT_UNIFIED_BASE_URL = 'https://api.dexmond.com';
 export const DEFAULT_COMMERCE_BASE_URL = 'https://dexmond.com';
 export const VALID_TOOL_FORMATS = new Set(['openai', 'claude', 'gemini', 'mcp']);
+const OPENAI_DATA_PREFIXES = new Set([
+  'files',
+  'vector-stores',
+  'batches',
+  'fine-tuning',
+  'evals',
+  'containers',
+  'conversations',
+]);
+const OPENAI_DATA_METHODS = new Set(['GET', 'POST', 'DELETE']);
+const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
+
+function validateHeaderString(value, label) {
+  const s = String(value);
+  if (CONTROL_CHAR_RE.test(s)) {
+    throw new DexmondError(`Invalid ${label} header value (control characters rejected).`, {
+      status: 400,
+      code: 'INVALID_HEADER',
+    });
+  }
+  return s;
+}
+
+function sanitizeExtraHeaders(extraHeaders) {
+  const out = {};
+  if (!extraHeaders || typeof extraHeaders !== 'object') return out;
+  for (const [k, v] of Object.entries(extraHeaders)) {
+    if (v === undefined || v === null || v === '') continue;
+    const cleanName = validateHeaderString(k, 'header name').trim();
+    if (!cleanName || !/^[A-Za-z0-9-]+$/.test(cleanName)) {
+      throw new DexmondError(`Invalid HTTP header name: ${cleanName}`, {
+        status: 400,
+        code: 'INVALID_HEADER',
+      });
+    }
+    out[cleanName] = validateHeaderString(v, cleanName);
+  }
+  return out;
+}
+
+function validatePathSegment(value, fieldName) {
+  if (typeof value !== 'string') {
+    throw new DexmondError(`${fieldName} must be a non-empty string.`, {
+      status: 400,
+      code: 'INVALID_PATH_PARAM',
+    });
+  }
+  const s = value.trim();
+  if (
+    !s
+    || s.length > 256
+    || CONTROL_CHAR_RE.test(s)
+    || s.includes('/')
+    || s.includes('\\')
+    || s === '.'
+    || s === '..'
+    || s.includes('..')
+    || /%2e|%2f|%5c/i.test(s)
+  ) {
+    throw new DexmondError(`Invalid ${fieldName}: path traversal or illegal characters rejected.`, {
+      status: 400,
+      code: 'INVALID_PATH_PARAM',
+    });
+  }
+  return s;
+}
+
+function validateOpenAiDataPath(resourcePath) {
+  if (typeof resourcePath !== 'string' || !resourcePath.trim()) {
+    throw new DexmondError('resourcePath must be a non-empty string.', {
+      status: 400,
+      code: 'INVALID_RESOURCE_PATH',
+    });
+  }
+  const raw = resourcePath.trim();
+  if (
+    CONTROL_CHAR_RE.test(raw)
+    || raw.includes('://')
+    || raw.startsWith('//')
+    || raw.includes('\\')
+    || raw.includes('..')
+    || /%2e%2e|%2f|%5c/i.test(raw)
+  ) {
+    throw new DexmondError('Invalid OpenAI data resourcePath: path traversal or protocol prefix rejected.', {
+      status: 400,
+      code: 'INVALID_RESOURCE_PATH',
+    });
+  }
+  const normalized = raw.startsWith('/') ? raw.slice(1) : raw;
+  const qIdx = normalized.indexOf('?');
+  const pathPart = qIdx === -1 ? normalized : normalized.slice(0, qIdx);
+  const queryPart = qIdx === -1 ? '' : normalized.slice(qIdx + 1);
+  if (!pathPart || pathPart.includes('//')) {
+    throw new DexmondError('Invalid OpenAI data resourcePath: empty or malformed path segments.', {
+      status: 400,
+      code: 'INVALID_RESOURCE_PATH',
+    });
+  }
+  const segments = pathPart.split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    throw new DexmondError('Invalid OpenAI data resourcePath: illegal path segment.', {
+      status: 400,
+      code: 'INVALID_RESOURCE_PATH',
+    });
+  }
+  if (!OPENAI_DATA_PREFIXES.has(segments[0])) {
+    throw new DexmondError(
+      `Unsupported OpenAI data resource prefix "${segments[0]}". Allowed: ${Array.from(OPENAI_DATA_PREFIXES).join(', ')}.`,
+      {
+        status: 400,
+        code: 'INVALID_RESOURCE_PATH',
+      }
+    );
+  }
+  return { pathPart, queryPart };
+}
 
 async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
   const controller = new AbortController();
@@ -440,7 +558,9 @@ export class DexmondUnifiedClient {
   }
 
   async execute(serviceId, params = {}, opts = {}) {
-    const idemKey = opts.idempotencyKey || ('dxu-' + crypto.randomBytes(12).toString('hex'));
+    const idemKey = opts.idempotencyKey
+      ? validateHeaderString(opts.idempotencyKey, 'Idempotency-Key')
+      : ('dxu-' + crypto.randomBytes(12).toString('hex'));
     const payload = {
       service_id: serviceId,
       params: params || {},
@@ -449,9 +569,17 @@ export class DexmondUnifiedClient {
     if (opts.dryRun === true) payload.dry_run = true;
     if (opts.async === true) payload.async = true;
 
+    const headers = {
+      ...sanitizeExtraHeaders(opts.extraHeaders),
+      'Idempotency-Key': idemKey,
+    };
+    if (opts.confirmAction === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+
     return this._fetchJson(`${this.baseUrl}/v1/execute`, {
       method: 'POST',
-      headers: { 'Idempotency-Key': idemKey },
+      headers,
       body: JSON.stringify(payload),
     });
   }
@@ -540,6 +668,278 @@ export class DexmondUnifiedClient {
     return this.execute('I-08', params, opts);
   }
 
+  // --- SpaceXSI BYOK Connectors (I-11..I-20 via POST /v1/execute) ---
+
+  _executeSpacexsi(serviceId, params = {}, opts = {}) {
+    const {
+      xaiKey,
+      upstreamApiKey,
+      extraHeaders,
+      dryRun = false,
+      signReceipt = false,
+      async: asyncMode = false,
+      idempotencyKey,
+      confirmAction = false,
+    } = opts || {};
+
+    const headers = sanitizeExtraHeaders(extraHeaders);
+    if (!dryRun) {
+      if (xaiKey) {
+        headers['X-XAI-Key'] = validateHeaderString(xaiKey, 'X-XAI-Key');
+      } else if (upstreamApiKey) {
+        headers['X-Upstream-Api-Key'] = validateHeaderString(upstreamApiKey, 'X-Upstream-Api-Key');
+      }
+    }
+
+    return this.execute(serviceId, params || {}, {
+      signReceipt,
+      dryRun,
+      async: asyncMode,
+      idempotencyKey,
+      confirmAction,
+      extraHeaders: headers,
+    });
+  }
+
+  /** I-11 (`spacexsi-text`): SpaceXSI Text & Tools BYOK Responses (`grok-4.7` default, `store: false`). */
+  async spacexsiText(params, opts = {}) {
+    return this._executeSpacexsi('I-11', params, opts);
+  }
+
+  /** I-12 (`spacexsi-x-search`): SpaceXSI X Search BYOK Responses. */
+  async spacexsiXSearch(params, opts = {}) {
+    return this._executeSpacexsi('I-12', params, opts);
+  }
+
+  /** I-13 (`spacexsi-image`): SpaceXSI Imagine image generation, edit, or deferred status poll (BYOK). */
+  async spacexsiImage(params, opts = {}) {
+    return this._executeSpacexsi('I-13', params, opts);
+  }
+
+  /** I-14 (`spacexsi-video`): SpaceXSI Imagine video start, status, edit, or extend (BYOK). */
+  async spacexsiVideo(params, opts = {}) {
+    return this._executeSpacexsi('I-14', params, opts);
+  }
+
+  /** I-15 (`spacexsi-stt`): SpaceXSI batch Speech-to-Text transcription (BYOK). */
+  async spacexsiStt(params, opts = {}) {
+    return this._executeSpacexsi('I-15', params, opts);
+  }
+
+  /** I-16 (`spacexsi-tts`): SpaceXSI Text-to-Speech synthesis or voice listing (BYOK). */
+  async spacexsiTts(params, opts = {}) {
+    return this._executeSpacexsi('I-16', params, opts);
+  }
+
+  /** I-17 (`spacexsi-realtime`): Mint ephemeral SpaceXSI Realtime Voice client secret (BYOK). */
+  async spacexsiRealtime(params = {}, opts = {}) {
+    return this._executeSpacexsi('I-17', params, opts);
+  }
+
+  /** I-18 (`spacexsi-stt-stream`): Validate BYOK key & return SpaceXSI streaming STT websocket metadata. */
+  async spacexsiSttStream(params = {}, opts = {}) {
+    return this._executeSpacexsi('I-18', params, opts);
+  }
+
+  /** I-19 (`spacexsi-code`): SpaceXSI sandboxed Python code_interpreter BYOK Responses call. */
+  async spacexsiCode(params, opts = {}) {
+    return this._executeSpacexsi('I-19', params, opts);
+  }
+
+  /** I-20 (`spacexsi-collections`): SpaceXSI Collections file_search BYOK Responses call. */
+  async spacexsiCollections(params, opts = {}) {
+    return this._executeSpacexsi('I-20', params, opts);
+  }
+
+  // --- First-Class OpenAI Provider & Shield Responses (/v1/openai/*, /v1/shield/responses) ---
+
+  _buildOpenAiHeaders(opts = {}, { includeKey = true } = {}) {
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (includeKey && opts.openaiKey) {
+      headers['X-OpenAI-Key'] = validateHeaderString(opts.openaiKey, 'X-OpenAI-Key');
+    }
+    if (opts.openaiProject) {
+      headers['X-OpenAI-Project'] = validateHeaderString(opts.openaiProject, 'X-OpenAI-Project');
+    }
+    if (opts.openaiOrganization) {
+      headers['X-OpenAI-Organization'] = validateHeaderString(opts.openaiOrganization, 'X-OpenAI-Organization');
+    }
+    if (opts.confirmAction === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return headers;
+  }
+
+  _openaiPost(path, params = {}, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}) };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    if (opts.dryRun === true) payload.dry_run = true;
+    if (opts.async === true) payload.async = true;
+    const headers = this._buildOpenAiHeaders(opts, { includeKey: opts.dryRun !== true });
+    return this._fetchJson(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /** Public discovery of OpenAI provider capabilities (`GET /v1/openai/capabilities`). */
+  async openaiCapabilities() {
+    return this._publicGet('/v1/openai/capabilities');
+  }
+
+  /** List supported OpenAI models (`GET /v1/openai/models`). Pass `{ live: true }` for authenticated live probe. */
+  async openaiModels(opts = {}) {
+    const qs = buildQuery({
+      live: opts.live === true ? 'true' : undefined,
+      data_region: opts.dataRegion ?? opts.data_region,
+    });
+    const path = `/v1/openai/models${qs}`;
+    if (opts.live === true) {
+      const headers = this._buildOpenAiHeaders(opts);
+      return this._fetchJson(`${this.baseUrl}${path}`, { method: 'GET', headers });
+    }
+    return this._publicGet(path);
+  }
+
+  /** Check OpenAI provider health (`GET /v1/openai/health`). Pass `{ live: true }` for authenticated live probe. */
+  async openaiHealth(opts = {}) {
+    const qs = buildQuery({ live: opts.live === true ? 'true' : undefined });
+    const path = `/v1/openai/health${qs}`;
+    if (opts.live === true) {
+      const headers = this._buildOpenAiHeaders(opts);
+      return this._fetchJson(`${this.baseUrl}${path}`, { method: 'GET', headers });
+    }
+    return this._publicGet(path);
+  }
+
+  /** Create an OpenAI response (`POST /v1/openai/responses`, sync / background / async / dry_run). */
+  async openaiResponses(params, opts = {}) {
+    return this._openaiPost('/v1/openai/responses', params, opts);
+  }
+
+  /** Stream OpenAI Responses SSE events (`POST /v1/openai/responses`, `stream: true`). */
+  async *openaiResponsesStream(params, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}), stream: true };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    const headers = this._buildOpenAiHeaders(opts);
+    yield* this._streamSsePost(`${this.baseUrl}/v1/openai/responses`, payload, headers, 'Dexmond OpenAI Stream');
+  }
+
+  /** Retrieve an OpenAI response by ID (`GET /v1/openai/responses/:id`). */
+  async openaiGetResponse(responseId, opts = {}) {
+    const id = encodeURIComponent(validatePathSegment(responseId, 'responseId'));
+    const headers = this._buildOpenAiHeaders(opts);
+    return this._fetchJson(`${this.baseUrl}/v1/openai/responses/${id}`, { method: 'GET', headers });
+  }
+
+  /** Cancel an in-progress OpenAI background response (`POST /v1/openai/responses/:id/cancel`). */
+  async openaiCancelResponse(responseId, opts = {}) {
+    const id = encodeURIComponent(validatePathSegment(responseId, 'responseId'));
+    const headers = this._buildOpenAiHeaders(opts);
+    return this._fetchJson(`${this.baseUrl}/v1/openai/responses/${id}/cancel`, { method: 'POST', headers });
+  }
+
+  /** Delete an OpenAI response (`DELETE /v1/openai/responses/:id`). Supports `{ confirmAction: true }`. */
+  async openaiDeleteResponse(responseId, opts = {}) {
+    const id = encodeURIComponent(validatePathSegment(responseId, 'responseId'));
+    const headers = this._buildOpenAiHeaders(opts);
+    return this._fetchJson(`${this.baseUrl}/v1/openai/responses/${id}`, { method: 'DELETE', headers });
+  }
+
+  /** EU Sovereign Zero-Retention Shielded OpenAI Responses (`POST /v1/shield/responses`). */
+  async shieldResponses(params, opts = {}) {
+    return this._openaiPost('/v1/shield/responses', params, opts);
+  }
+
+  /** Stream EU Sovereign Shielded OpenAI Responses SSE events (`POST /v1/shield/responses`, `stream: true`). */
+  async *shieldResponsesStream(params, opts = {}) {
+    const payload = { ...(params && typeof params === 'object' ? params : {}), stream: true };
+    if (opts.signReceipt === true) payload.sign_receipt = true;
+    const headers = this._buildOpenAiHeaders(opts);
+    yield* this._streamSsePost(`${this.baseUrl}/v1/shield/responses`, payload, headers, 'Dexmond Shield Responses Stream');
+  }
+
+  /** OpenAI image generation (`POST /v1/openai/images/generations`). */
+  async openaiGenerateImage(params, opts = {}) {
+    return this._openaiPost('/v1/openai/images/generations', params, opts);
+  }
+
+  /** OpenAI image editing (`POST /v1/openai/images/edits`). */
+  async openaiEditImage(params, opts = {}) {
+    return this._openaiPost('/v1/openai/images/edits', params, opts);
+  }
+
+  /** OpenAI speech-to-text transcription (`POST /v1/openai/audio/transcriptions`). */
+  async openaiTranscribeAudio(params, opts = {}) {
+    return this._openaiPost('/v1/openai/audio/transcriptions', params, opts);
+  }
+
+  /** OpenAI audio translation (`POST /v1/openai/audio/translations`). */
+  async openaiTranslateAudio(params, opts = {}) {
+    return this._openaiPost('/v1/openai/audio/translations', params, opts);
+  }
+
+  /** OpenAI text-to-speech synthesis (`POST /v1/openai/audio/speech`). */
+  async openaiSpeakAudio(params, opts = {}) {
+    return this._openaiPost('/v1/openai/audio/speech', params, opts);
+  }
+
+  /** Mint an ephemeral OpenAI Realtime Voice session secret (`POST /v1/openai/realtime/sessions`). */
+  async openaiRealtimeSession(params = {}, opts = {}) {
+    return this._openaiPost('/v1/openai/realtime/sessions', params, opts);
+  }
+
+  /** OpenAI vector embeddings (`POST /v1/openai/embeddings`). */
+  async openaiEmbeddings(params, opts = {}) {
+    return this._openaiPost('/v1/openai/embeddings', params, opts);
+  }
+
+  /** OpenAI omni content moderation (`POST /v1/openai/moderations`). */
+  async openaiModerations(params, opts = {}) {
+    return this._openaiPost('/v1/openai/moderations', params, opts);
+  }
+
+  /**
+   * Tenant-isolated OpenAI Data & Developer APIs (`files`, `vector-stores`, `batches`,
+   * `fine-tuning/jobs`, `evals`, `containers`, `conversations`) under `/v1/openai/{resourcePath}`.
+   * Rejects path traversal (`..`) and protocol prefixes before any network call.
+   */
+  async openaiData(resourcePath, opts = {}) {
+    const { pathPart, queryPart } = validateOpenAiDataPath(resourcePath);
+    const method = String(opts.method || 'GET').trim().toUpperCase();
+    if (!OPENAI_DATA_METHODS.has(method)) {
+      throw new DexmondError(`Unsupported HTTP method "${method}" for openaiData. Allowed: GET, POST, DELETE.`, {
+        status: 400,
+        code: 'INVALID_METHOD',
+      });
+    }
+
+    const qs = new URLSearchParams(queryPart);
+    if (opts.query && typeof opts.query === 'object') {
+      for (const [k, v] of Object.entries(opts.query)) {
+        if (v !== undefined && v !== null && String(v).trim() !== '') {
+          qs.set(k, String(v).trim());
+        }
+      }
+    }
+    const qsStr = qs.toString();
+    const url = `${this.baseUrl}/v1/openai/${pathPart}${qsStr ? `?${qsStr}` : ''}`;
+
+    const headers = this._buildOpenAiHeaders(opts, { includeKey: opts.dryRun !== true });
+    const init = { method, headers };
+    if (method === 'POST') {
+      const payload = { ...(opts.body && typeof opts.body === 'object' ? opts.body : {}) };
+      if (opts.signReceipt === true) payload.sign_receipt = true;
+      if (opts.dryRun === true) payload.dry_run = true;
+      init.body = JSON.stringify(payload);
+    }
+    return this._fetchJson(url, init);
+  }
+
   /**
    * Send a stateless Streamable-HTTP MCP JSON-RPC 2.0 request to `POST /mcp` (MCP 2025-06-18).
    * Credentials travel strictly in HTTP headers (`Authorization: Bearer`), never in tool arguments.
@@ -591,7 +991,7 @@ export class DexmondUnifiedClient {
   }
 
   /** Perform an unauthenticated MCP `initialize` handshake against `POST /mcp`. */
-  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.7.0' }, protocolVersion = '2025-06-18') {
+  async mcpInitialize(clientInfo = { name: '@dexmond/sdk', version: '3.8.0' }, protocolVersion = '2025-06-18') {
     return this.mcpRequest('initialize', { protocolVersion, capabilities: {}, clientInfo }, { requireAuth: false, protocolVersion });
   }
 
@@ -696,18 +1096,29 @@ export class DexmondUnifiedClient {
       ...(typeof temperature === 'number' ? { temperature } : {}),
       ...(Array.isArray(customPatterns) ? { custom_patterns: customPatterns } : {}),
     };
+    const extraHeaders = providerKey ? { 'X-Provider-Key': String(providerKey) } : {};
+    yield* this._streamSsePost(`${this.baseUrl}/v1/shield/chat/completions`, payload, extraHeaders, 'Dexmond Shield Stream');
+  }
+
+  async *_streamSsePost(url, payload, extraHeaders = {}, errorPrefix = 'Dexmond Stream') {
+    if (!this.apiKey) {
+      throw new DexmondError('Missing Dexmond API key. Set DEXMOND_API_KEY or pass { apiKey }.', {
+        status: 401,
+        code: 'missing_api_key',
+      });
+    }
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), this.timeoutMs);
     let res;
     try {
-      res = await fetch(`${this.baseUrl}/v1/shield/chat/completions`, {
+      res = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
           'X-Dexmond-Key': this.apiKey,
           'X-API-Key': this.apiKey,
-          ...(providerKey ? { 'X-Provider-Key': String(providerKey) } : {}),
+          ...extraHeaders,
         },
         body: JSON.stringify(payload),
         signal: ctrl.signal,
@@ -722,7 +1133,7 @@ export class DexmondUnifiedClient {
       const text = await res.text().catch(() => '');
       let json = null;
       try { json = JSON.parse(text); } catch { json = null; }
-      throw new DexmondError(json?.message || json?.error || `Dexmond Shield Stream HTTP ${res.status}`, {
+      throw new DexmondError(json?.message || json?.error || `${errorPrefix} HTTP ${res.status}`, {
         status: res.status,
         code: json?.error || `http_${res.status}`,
         payload: json || text,

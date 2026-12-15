@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from ._url import _validate_http_url
 from .errors import DexmondAPIError
@@ -17,7 +18,94 @@ from .errors import DexmondAPIError
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
 VALID_TOOL_FORMATS = frozenset({"openai", "claude", "gemini", "mcp"})
-_USER_AGENT = "dexmond-sdk-python/3.7.0"
+_USER_AGENT = "dexmond-sdk-python/3.8.0"
+_OPENAI_DATA_PREFIXES = frozenset(
+    {
+        "files",
+        "vector-stores",
+        "batches",
+        "fine-tuning",
+        "evals",
+        "containers",
+        "conversations",
+    }
+)
+_OPENAI_DATA_METHODS = frozenset({"GET", "POST", "DELETE"})
+_HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
+_ENCODED_TRAVERSAL_RE = re.compile(r"%2e%2e|%2f|%5c", re.IGNORECASE)
+_ENCODED_SEG_RE = re.compile(r"%2e|%2f|%5c", re.IGNORECASE)
+
+
+def _has_control_chars(value: str) -> bool:
+    return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+
+
+def _validate_header_string(value: str, label: str) -> str:
+    text = str(value)
+    if _has_control_chars(text):
+        raise ValueError(f"Invalid {label} header value (control characters rejected).")
+    return text
+
+
+def _sanitize_extra_headers(extra_headers: Optional[Dict[str, str]]) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    if not extra_headers:
+        return out
+    for k, v in extra_headers.items():
+        if v is None or v == "":
+            continue
+        clean_name = _validate_header_string(k, "header name").strip()
+        if not clean_name or not _HEADER_NAME_RE.match(clean_name):
+            raise ValueError(f"Invalid HTTP header name: {clean_name}")
+        out[clean_name] = _validate_header_string(v, clean_name)
+    return out
+
+
+def _validate_path_segment(value: str, field_name: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{field_name} must be a non-empty string.")
+    text = value.strip()
+    if (
+        not text
+        or len(text) > 256
+        or _has_control_chars(text)
+        or "/" in text
+        or "\\" in text
+        or text in (".", "..")
+        or ".." in text
+        or _ENCODED_SEG_RE.search(text)
+    ):
+        raise ValueError(f"Invalid {field_name}: path traversal or illegal characters rejected.")
+    return text
+
+
+def _validate_openai_data_path(resource_path: str) -> Tuple[str, str]:
+    if not isinstance(resource_path, str) or not resource_path.strip():
+        raise ValueError("resource_path must be a non-empty string.")
+    raw = resource_path.strip()
+    if (
+        _has_control_chars(raw)
+        or "://" in raw
+        or raw.startswith("//")
+        or "\\" in raw
+        or ".." in raw
+        or _ENCODED_TRAVERSAL_RE.search(raw)
+    ):
+        raise ValueError("Invalid OpenAI data resource_path: path traversal or protocol prefix rejected.")
+    normalized = raw[1:] if raw.startswith("/") else raw
+    if "?" in normalized:
+        path_part, query_part = normalized.split("?", 1)
+    else:
+        path_part, query_part = normalized, ""
+    if not path_part or "//" in path_part:
+        raise ValueError("Invalid OpenAI data resource_path: empty or malformed path segments.")
+    segments = path_part.split("/")
+    if any(not seg or seg in (".", "..") for seg in segments):
+        raise ValueError("Invalid OpenAI data resource_path: illegal path segment.")
+    if segments[0] not in _OPENAI_DATA_PREFIXES:
+        allowed = ", ".join(sorted(_OPENAI_DATA_PREFIXES))
+        raise ValueError(f"Unsupported OpenAI data resource prefix {segments[0]!r}. Allowed: {allowed}.")
+    return path_part, query_part
 
 
 def _build_query(params: Dict[str, Optional[str]]) -> str:
@@ -422,8 +510,14 @@ class DexmondUnifiedClient:
         dry_run: bool = False,
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        idem = idempotency_key or f"dxupy-{secrets.token_hex(12)}"
+        idem = (
+            _validate_header_string(idempotency_key, "Idempotency-Key")
+            if idempotency_key
+            else f"dxupy-{secrets.token_hex(12)}"
+        )
         body: Dict[str, Any] = {
             "service_id": service_id,
             "params": params or {},
@@ -434,11 +528,15 @@ class DexmondUnifiedClient:
             body["dry_run"] = True
         if async_mode:
             body["async"] = True
+        headers = _sanitize_extra_headers(extra_headers)
+        headers["Idempotency-Key"] = idem
+        if confirm_action:
+            headers["X-Dexmond-Confirm-Action"] = "true"
         return self._request(
             "POST",
             f"{self.base_url}/v1/execute",
             body=body,
-            extra_headers={"Idempotency-Key": idem},
+            extra_headers=headers,
         )
 
     def submit_job(
@@ -633,6 +731,858 @@ class DexmondUnifiedClient:
             idempotency_key=idempotency_key,
         )
 
+    # --- SpaceXSI BYOK Connectors (I-11..I-20 via POST /v1/execute) ---
+
+    def _execute_spacexsi(
+        self,
+        service_id: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        headers = _sanitize_extra_headers(extra_headers)
+        if not dry_run:
+            if xai_key:
+                headers["X-XAI-Key"] = _validate_header_string(xai_key, "X-XAI-Key")
+            elif upstream_api_key:
+                headers["X-Upstream-Api-Key"] = _validate_header_string(upstream_api_key, "X-Upstream-Api-Key")
+        return self.execute(
+            service_id,
+            dict(params) if params else {},
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=headers,
+        )
+
+    def spacexsi_text(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-11 (`spacexsi-text`): SpaceXSI Text & Tools BYOK Responses (`grok-4.7` default, `store: false`)."""
+        return self._execute_spacexsi(
+            "I-11",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_x_search(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-12 (`spacexsi-x-search`): SpaceXSI X Search BYOK Responses."""
+        return self._execute_spacexsi(
+            "I-12",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_image(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-13 (`spacexsi-image`): SpaceXSI Imagine image generation, edit, or deferred status poll (BYOK)."""
+        return self._execute_spacexsi(
+            "I-13",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_video(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-14 (`spacexsi-video`): SpaceXSI Imagine video start, status, edit, or extend (BYOK)."""
+        return self._execute_spacexsi(
+            "I-14",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_stt(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-15 (`spacexsi-stt`): SpaceXSI batch Speech-to-Text transcription (BYOK)."""
+        return self._execute_spacexsi(
+            "I-15",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_tts(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-16 (`spacexsi-tts`): SpaceXSI Text-to-Speech synthesis or voice listing (BYOK)."""
+        return self._execute_spacexsi(
+            "I-16",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_realtime(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-17 (`spacexsi-realtime`): Mint ephemeral SpaceXSI Realtime Voice client secret (BYOK)."""
+        return self._execute_spacexsi(
+            "I-17",
+            params or {},
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_stt_stream(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-18 (`spacexsi-stt-stream`): Validate BYOK key & return SpaceXSI streaming STT websocket metadata."""
+        return self._execute_spacexsi(
+            "I-18",
+            params or {},
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_code(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-19 (`spacexsi-code`): SpaceXSI sandboxed Python code_interpreter BYOK Responses call."""
+        return self._execute_spacexsi(
+            "I-19",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    def spacexsi_collections(
+        self,
+        params: Dict[str, Any],
+        *,
+        xai_key: Optional[str] = None,
+        upstream_api_key: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-20 (`spacexsi-collections`): SpaceXSI Collections file_search BYOK Responses call."""
+        return self._execute_spacexsi(
+            "I-20",
+            params,
+            xai_key=xai_key,
+            upstream_api_key=upstream_api_key,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+
+    # --- First-Class OpenAI Provider & Shield Responses (/v1/openai/*, /v1/shield/responses) ---
+
+    def _build_openai_headers(
+        self,
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+        include_key: bool = True,
+    ) -> Dict[str, str]:
+        headers = _sanitize_extra_headers(extra_headers)
+        if include_key and openai_key:
+            headers["X-OpenAI-Key"] = _validate_header_string(openai_key, "X-OpenAI-Key")
+        if openai_project:
+            headers["X-OpenAI-Project"] = _validate_header_string(openai_project, "X-OpenAI-Project")
+        if openai_organization:
+            headers["X-OpenAI-Organization"] = _validate_header_string(openai_organization, "X-OpenAI-Organization")
+        if confirm_action:
+            headers["X-Dexmond-Confirm-Action"] = "true"
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        return headers
+
+    def _openai_post(
+        self,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = dict(params) if params else {}
+        if sign_receipt:
+            body["sign_receipt"] = True
+        if dry_run:
+            body["dry_run"] = True
+        if async_mode:
+            body["async"] = True
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+            include_key=not dry_run,
+        )
+        return self._request("POST", f"{self.base_url}{path}", body=body, extra_headers=headers or None)
+
+    def openai_capabilities(self) -> Dict[str, Any]:
+        """Public discovery of OpenAI provider capabilities (`GET /v1/openai/capabilities`)."""
+        return _http_get_json(f"{self.base_url}/v1/openai/capabilities", timeout=self.timeout)
+
+    def openai_models(
+        self,
+        *,
+        live: bool = False,
+        data_region: Optional[str] = None,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """List supported OpenAI models (`GET /v1/openai/models`). Pass `live=True` for authenticated live probe."""
+        qs = _build_query({"live": "true" if live else None, "data_region": data_region})
+        url = f"{self.base_url}/v1/openai/models{qs}"
+        if live:
+            headers = self._build_openai_headers(
+                openai_key=openai_key,
+                openai_project=openai_project,
+                openai_organization=openai_organization,
+                extra_headers=extra_headers,
+            )
+            return self._request("GET", url, extra_headers=headers or None)
+        return _http_get_json(url, timeout=self.timeout)
+
+    def openai_health(
+        self,
+        *,
+        live: bool = False,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Check OpenAI provider health (`GET /v1/openai/health`). Pass `live=True` for authenticated live probe."""
+        qs = _build_query({"live": "true" if live else None})
+        url = f"{self.base_url}/v1/openai/health{qs}"
+        if live:
+            headers = self._build_openai_headers(
+                openai_key=openai_key,
+                openai_project=openai_project,
+                openai_organization=openai_organization,
+                extra_headers=extra_headers,
+            )
+            return self._request("GET", url, extra_headers=headers or None)
+        return _http_get_json(url, timeout=self.timeout)
+
+    def openai_responses(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Create an OpenAI response (`POST /v1/openai/responses`)."""
+        return self._openai_post(
+            "/v1/openai/responses",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_responses_stream(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """Stream OpenAI Responses SSE events (`POST /v1/openai/responses`, `stream=True`)."""
+        body: Dict[str, Any] = dict(params) if params else {}
+        body["stream"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+        yield from self._stream_sse_post(
+            f"{self.base_url}/v1/openai/responses",
+            body,
+            extra_headers=headers,
+            error_prefix="Dexmond OpenAI Stream",
+        )
+
+    def openai_get_response(
+        self,
+        response_id: str,
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Retrieve an OpenAI response by ID (`GET /v1/openai/responses/:id`)."""
+        clean_id = urllib.parse.quote(_validate_path_segment(response_id, "response_id"), safe="")
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            extra_headers=extra_headers,
+        )
+        return self._request("GET", f"{self.base_url}/v1/openai/responses/{clean_id}", extra_headers=headers or None)
+
+    def openai_cancel_response(
+        self,
+        response_id: str,
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Cancel an in-progress OpenAI background response (`POST /v1/openai/responses/:id/cancel`)."""
+        clean_id = urllib.parse.quote(_validate_path_segment(response_id, "response_id"), safe="")
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+        return self._request(
+            "POST",
+            f"{self.base_url}/v1/openai/responses/{clean_id}/cancel",
+            extra_headers=headers or None,
+        )
+
+    def openai_delete_response(
+        self,
+        response_id: str,
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Delete an OpenAI response (`DELETE /v1/openai/responses/:id`). Supports `confirm_action=True`."""
+        clean_id = urllib.parse.quote(_validate_path_segment(response_id, "response_id"), safe="")
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+        return self._request(
+            "DELETE",
+            f"{self.base_url}/v1/openai/responses/{clean_id}",
+            extra_headers=headers or None,
+        )
+
+    def shield_responses(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        async_mode: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """EU Sovereign Zero-Retention Shielded OpenAI Responses (`POST /v1/shield/responses`)."""
+        return self._openai_post(
+            "/v1/shield/responses",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            async_mode=async_mode,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def shield_responses_stream(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Iterator[Dict[str, Any]]:
+        """Stream EU Sovereign Shielded OpenAI Responses SSE events (`POST /v1/shield/responses`, `stream=True`)."""
+        body: Dict[str, Any] = dict(params) if params else {}
+        body["stream"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            extra_headers=extra_headers,
+        )
+        yield from self._stream_sse_post(
+            f"{self.base_url}/v1/shield/responses",
+            body,
+            extra_headers=headers,
+            error_prefix="Dexmond Shield Responses Stream",
+        )
+
+    def openai_generate_image(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI image generation (`POST /v1/openai/images/generations`)."""
+        return self._openai_post(
+            "/v1/openai/images/generations",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_edit_image(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI image editing (`POST /v1/openai/images/edits`)."""
+        return self._openai_post(
+            "/v1/openai/images/edits",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_transcribe_audio(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI speech-to-text transcription (`POST /v1/openai/audio/transcriptions`)."""
+        return self._openai_post(
+            "/v1/openai/audio/transcriptions",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_translate_audio(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI audio translation (`POST /v1/openai/audio/translations`)."""
+        return self._openai_post(
+            "/v1/openai/audio/translations",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_speak_audio(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI text-to-speech synthesis (`POST /v1/openai/audio/speech`)."""
+        return self._openai_post(
+            "/v1/openai/audio/speech",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_realtime_session(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Mint an ephemeral OpenAI Realtime Voice session secret (`POST /v1/openai/realtime/sessions`)."""
+        return self._openai_post(
+            "/v1/openai/realtime/sessions",
+            params or {},
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            extra_headers=extra_headers,
+        )
+
+    def openai_embeddings(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI vector embeddings (`POST /v1/openai/embeddings`)."""
+        return self._openai_post(
+            "/v1/openai/embeddings",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_moderations(
+        self,
+        params: Dict[str, Any],
+        *,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """OpenAI omni content moderation (`POST /v1/openai/moderations`)."""
+        return self._openai_post(
+            "/v1/openai/moderations",
+            params,
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    def openai_data(
+        self,
+        resource_path: str,
+        *,
+        method: str = "GET",
+        body: Optional[Dict[str, Any]] = None,
+        query: Optional[Dict[str, Optional[str]]] = None,
+        openai_key: Optional[str] = None,
+        openai_project: Optional[str] = None,
+        openai_organization: Optional[str] = None,
+        confirm_action: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Tenant-isolated OpenAI Data & Developer APIs under `/v1/openai/{resource_path}`.
+
+        Rejects path traversal (`..`) and protocol prefixes before any network call.
+        """
+        path_part, query_part = _validate_openai_data_path(resource_path)
+        clean_method = str(method or "GET").strip().upper()
+        if clean_method not in _OPENAI_DATA_METHODS:
+            raise ValueError(f"Unsupported HTTP method {clean_method!r} for openai_data. Allowed: GET, POST, DELETE.")
+
+        q_pairs = urllib.parse.parse_qsl(query_part, keep_blank_values=False) if query_part else []
+        q_dict: Dict[str, str] = {k: v for k, v in q_pairs}
+        if query:
+            for k, v in query.items():
+                if v is not None and str(v).strip() != "":
+                    q_dict[k] = str(v).strip()
+        qs = f"?{urllib.parse.urlencode(q_dict)}" if q_dict else ""
+        url = f"{self.base_url}/v1/openai/{path_part}{qs}"
+
+        headers = self._build_openai_headers(
+            openai_key=openai_key,
+            openai_project=openai_project,
+            openai_organization=openai_organization,
+            confirm_action=confirm_action,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+            include_key=not dry_run,
+        )
+        req_body: Optional[Dict[str, Any]] = None
+        if clean_method == "POST":
+            req_body = dict(body) if body else {}
+            if sign_receipt:
+                req_body["sign_receipt"] = True
+            if dry_run:
+                req_body["dry_run"] = True
+        return self._request(clean_method, url, body=req_body, extra_headers=headers or None)
+
     # --- Stateless Streamable-HTTP MCP (POST /mcp, MCP 2025-06-18) ---
 
     def mcp_request(
@@ -703,7 +1653,7 @@ class DexmondUnifiedClient:
             {
                 "protocolVersion": protocol_version,
                 "capabilities": {},
-                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.7.0"},
+                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.8.0"},
             },
             require_auth=False,
             protocol_version=protocol_version,
@@ -810,16 +1760,33 @@ class DexmondUnifiedClient:
             body["temperature"] = float(temperature)
         if custom_patterns is not None:
             body["custom_patterns"] = custom_patterns
-        headers = {
+        extra_headers = {"X-Provider-Key": provider_key} if provider_key else None
+        yield from self._stream_sse_post(
+            f"{self.base_url}/v1/shield/chat/completions",
+            body,
+            extra_headers=extra_headers,
+            error_prefix="Dexmond Shield Stream",
+        )
+
+    def _stream_sse_post(
+        self,
+        url: str,
+        body: Dict[str, Any],
+        *,
+        extra_headers: Optional[Dict[str, str]] = None,
+        error_prefix: str = "Dexmond Stream",
+    ) -> Iterator[Dict[str, Any]]:
+        if not self.api_key:
+            raise DexmondAPIError("Missing Dexmond API key. Set DEXMOND_API_KEY or pass api_key.", status=401)
+        headers: Dict[str, str] = {
             "Content-Type": "application/json",
             "Accept": "text/event-stream",
             "User-Agent": _USER_AGENT,
             "X-Dexmond-Key": self.api_key,
             "X-API-Key": self.api_key,
+            **(extra_headers or {}),
         }
-        if provider_key:
-            headers["X-Provider-Key"] = provider_key
-        validated_url = _validate_http_url(f"{self.base_url}/v1/shield/chat/completions")
+        validated_url = _validate_http_url(url)
         req = urllib.request.Request(validated_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
@@ -841,7 +1808,11 @@ class DexmondUnifiedClient:
                 parsed = json.loads(raw)
             except Exception:
                 parsed = None
-            msg = (parsed.get("message") or parsed.get("error")) if isinstance(parsed, dict) else f"Dexmond Shield Stream HTTP {exc.code}"
+            msg = (
+                (parsed.get("message") or parsed.get("error"))
+                if isinstance(parsed, dict)
+                else f"{error_prefix} HTTP {exc.code}"
+            )
             raise DexmondAPIError(str(msg), status=exc.code, payload=parsed or raw) from exc
 
     def shield_mcp(

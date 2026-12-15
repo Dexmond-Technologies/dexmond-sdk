@@ -67,6 +67,7 @@ jobs:
           node scripts/test_middleware.mjs
           node scripts/test_adapters.mjs
           node scripts/test_unified_proxy.mjs
+          node scripts/test_unified_openai_spacexsi.mjs
           node scripts/test_sdk_cli.mjs
 
       - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (34 tools, 4 prompts, 3 resources)
@@ -124,6 +125,7 @@ jobs:
           python scripts/test_middleware.py
           python scripts/test_adapters.py
           python scripts/test_unified_proxy.py
+          python scripts/test_unified_openai_spacexsi.py
           python scripts/test_python_cli_and_url_guard.py
           cd packages/python-sdk
           python -m pip install --upgrade pip build twine

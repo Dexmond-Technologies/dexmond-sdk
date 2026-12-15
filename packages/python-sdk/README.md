@@ -60,5 +60,52 @@ mcp = unified.shield_mcp(
 )
 ```
 
+## First-Class OpenAI Provider & SpaceXSI BYOK Connectors (`v3.8.0`)
+
+```python
+import os
+from dexmond.unified import DexmondUnifiedClient
+
+unified = DexmondUnifiedClient(api_key=os.environ["DEXMOND_API_KEY"])
+
+# 1. OpenAI Responses API & Shielded Responses (BYOK via X-OpenAI-Key header, never in body/URL)
+res = unified.shield_responses(
+    {
+        "model": "gpt-5.4-mini",
+        "input": "Summarize invoice for IE29AIBK93115212345678",
+        "transfer_consent": ["openai"],
+    },
+    openai_key=os.environ["OPENAI_API_KEY"],
+    sign_receipt=True,
+)
+
+# Streaming SSE OpenAI Responses
+for event in unified.openai_responses_stream(
+    {"model": "gpt-5.4-mini", "input": "List 3 zero-trust controls", "transfer_consent": ["openai"]},
+    openai_key=os.environ["OPENAI_API_KEY"],
+):
+    if event.get("delta"):
+        print(event["delta"], end="", flush=True)
+
+# Destructive or high-cost OpenAI Data operations require explicit confirm_action opt-in
+unified.openai_data(
+    "files/file_123",
+    method="DELETE",
+    openai_key=os.environ["OPENAI_API_KEY"],
+    confirm_action=True,  # sends X-Dexmond-Confirm-Action: true
+)
+
+# 2. SpaceXSI BYOK Connectors (I-11..I-20 via /v1/execute with X-XAI-Key header)
+grok = unified.spacexsi_text(
+    {"prompt": "Explain SGP4 orbital drag in 2 sentences.", "transfer_consent": ["grok"]},
+    xai_key=os.environ["XAI_API_KEY"],
+    sign_receipt=True,
+)
+img = unified.spacexsi_image(
+    {"operation": "generate", "prompt": "Minimalist telemetry console", "transfer_consent": ["grok"]},
+    xai_key=os.environ["XAI_API_KEY"],
+)
+```
+
 ## License
 MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)
