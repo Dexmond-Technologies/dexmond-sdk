@@ -218,6 +218,146 @@ function validateHeaderString(value, label) {
   return s;
 }
 
+const RESERVED_AUTH_HEADERS = new Set(['x-dexmond-key', 'x-api-key', 'content-type']);
+
+function isBlockedIpv4Octets(a, b) {
+  if (a === 127) return false;
+  if (a === 0 || a === 10) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  return false;
+}
+
+function parseNumericIpv4(raw) {
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(raw)) {
+    const n = raw.toLowerCase().startsWith('0x') ? parseInt(raw, 16) : (/^0[0-7]+$/.test(raw) ? parseInt(raw, 8) : Number(raw));
+    if (Number.isInteger(n) && n >= 0 && n <= 0xffffffff) {
+      return [(n >>> 24) & 0xff, (n >>> 16) & 0xff];
+    }
+    return [0, 0];
+  }
+  const parts = raw.split('.');
+  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(?:0x[0-9a-f]+|0[0-7]*|\d+)$/i.test(p))) {
+    const parsePart = (p) => (p.toLowerCase().startsWith('0x') ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : Number(p)));
+    const nums = parts.map(parsePart);
+    if (nums.some((n) => !Number.isInteger(n) || n < 0)) return [0, 0];
+    if (nums.length === 4 && nums.every((n) => n <= 255)) return [nums[0], nums[1]];
+    if (nums.length === 3 && nums[0] <= 255 && nums[1] <= 255 && nums[2] <= 0xffff) return [nums[0], nums[1]];
+    if (nums.length === 2 && nums[0] <= 255 && nums[1] <= 0xffffff) return [nums[0], (nums[1] >>> 16) & 0xff];
+    return [0, 0];
+  }
+  return null;
+}
+
+function isBlockedUnifiedHost(hostname) {
+  const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!raw) return true;
+  if (
+    raw === 'metadata.google.internal'
+    || raw === 'metadata.goog'
+    || raw === 'metadata'
+    || raw === 'instance-data'
+    || raw.endsWith('.internal')
+    || raw.endsWith('.local')
+  ) {
+    return true;
+  }
+  if (raw.startsWith('::ffff:')) {
+    const tail = raw.slice(7);
+    const parsed = parseNumericIpv4(tail);
+    if (parsed) return isBlockedIpv4Octets(parsed[0], parsed[1]);
+    const hexParts = tail.split(':');
+    if (hexParts.length === 2) {
+      const hi = parseInt(hexParts[0], 16);
+      if (Number.isFinite(hi)) return isBlockedIpv4Octets((hi >> 8) & 0xff, hi & 0xff);
+    }
+    return true;
+  }
+  if (raw.includes(':')) {
+    if (raw === '::1') return false;
+    if (raw === '::' || raw === '0:0:0:0:0:0:0:0') return true;
+    if (/^(fe[89ab]|fc|fd)/i.test(raw)) return true;
+    return false;
+  }
+  const parsed = parseNumericIpv4(raw);
+  if (parsed) return isBlockedIpv4Octets(parsed[0], parsed[1]);
+  return false;
+}
+
+export function validateUnifiedBaseUrl(rawUrl) {
+  const cleaned = String(rawUrl || '').trim();
+  if (!cleaned || CONTROL_CHAR_RE.test(cleaned)) {
+    throw new DexmondError('Invalid baseUrl: must be a valid https:// URL (or http:// loopback).', {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  let u;
+  try {
+    u = new URL(cleaned);
+  } catch {
+    throw new DexmondError(`Invalid baseUrl: malformed URL.`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+    throw new DexmondError(`Invalid baseUrl scheme "${u.protocol}": only https:// (or http:// loopback) is permitted.`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  if (u.username || u.password) {
+    throw new DexmondError('Invalid baseUrl: embedded credentials are forbidden.', {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  if (u.search || u.hash) {
+    throw new DexmondError('Invalid baseUrl: query parameters and fragments are forbidden.', {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (isBlockedUnifiedHost(host)) {
+    throw new DexmondError(`SSRF_BLOCKED: Refusing private, link-local, or cloud metadata host "${host}".`, {
+      status: 400,
+      code: 'SSRF_BLOCKED',
+    });
+  }
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (u.protocol === 'http:' && !isLoopback) {
+    throw new DexmondError(`INSECURE_URL: Non-loopback baseUrl must use https:// (got "${u.origin}").`, {
+      status: 400,
+      code: 'INSECURE_URL',
+    });
+  }
+  const cleanPath = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
+  return `${u.origin}${cleanPath}`;
+}
+
+function scrubSecretValue(val, apiKey) {
+  if (typeof val === 'string') {
+    let s = val;
+    if (apiKey && apiKey.length >= 8 && s.includes(apiKey)) {
+      s = s.split(apiKey).join('[REDACTED]');
+    }
+    return s.replace(/\b(dx_(?:live|test)_[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]');
+  }
+  if (Array.isArray(val)) return val.map((x) => scrubSecretValue(x, apiKey));
+  if (val && typeof val === 'object') {
+    const copy = {};
+    for (const [k, v] of Object.entries(val)) {
+      copy[k] = scrubSecretValue(v, apiKey);
+    }
+    return copy;
+  }
+  return val;
+}
+
 function sanitizeExtraHeaders(extraHeaders) {
   const out = {};
   if (!extraHeaders || typeof extraHeaders !== 'object') return out;
@@ -230,6 +370,7 @@ function sanitizeExtraHeaders(extraHeaders) {
         code: 'INVALID_HEADER',
       });
     }
+    if (RESERVED_AUTH_HEADERS.has(cleanName.toLowerCase())) continue;
     out[cleanName] = validateHeaderString(v, cleanName);
   }
   return out;
@@ -316,7 +457,7 @@ async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
+    const res = await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
     const text = await res.text();
     let json = null;
     try {
@@ -489,11 +630,12 @@ export class DexmondUnifiedClient {
    */
   constructor(opts = {}) {
     this.apiKey = opts.apiKey ?? (typeof process !== 'undefined' ? process.env.DEXMOND_API_KEY || '' : '');
-    this.baseUrl = (
+    const rawBase = (
       opts.baseUrl
       || (typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '')
       || DEFAULT_UNIFIED_BASE_URL
-    ).replace(/\/+$/, '');
+    );
+    this.baseUrl = validateUnifiedBaseUrl(rawBase);
     this.timeoutMs = opts.timeoutMs ?? 30000;
     this.maxRetries = opts.maxRetries ?? 2;
   }
@@ -738,9 +880,9 @@ export class DexmondUnifiedClient {
   async cloudcutTerraformScan(params, opts = {}) {
     const payload = buildCloudcutTerraformPayload(params, opts);
     const headers = sanitizeExtraHeaders(opts.extraHeaders);
-    if (opts.idempotencyKey) {
-      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
-    }
+    headers['Idempotency-Key'] = opts.idempotencyKey
+      ? validateHeaderString(opts.idempotencyKey, 'Idempotency-Key')
+      : ('cc-' + crypto.randomBytes(12).toString('hex'));
     return this._fetchJson(`${this.baseUrl}/v1/cloudcut/terraform/scan`, {
       method: 'POST',
       headers,
@@ -1439,12 +1581,13 @@ export class DexmondUnifiedClient {
     try {
       res = await fetch(url, {
         method: 'POST',
+        redirect: 'error',
         headers: {
+          ...sanitizeExtraHeaders(extraHeaders),
           'Content-Type': 'application/json',
           Accept: 'text/event-stream',
           'X-Dexmond-Key': this.apiKey,
           'X-API-Key': this.apiKey,
-          ...extraHeaders,
         },
         body: JSON.stringify(payload),
         signal: ctrl.signal,
@@ -1556,10 +1699,10 @@ export class DexmondUnifiedClient {
       });
     }
     const headers = {
+      ...sanitizeExtraHeaders(init.headers),
       'Content-Type': 'application/json',
       'X-Dexmond-Key': this.apiKey,
       'X-API-Key': this.apiKey,
-      ...(init.headers || {}),
     };
 
     let lastErr = null;
@@ -1572,17 +1715,26 @@ export class DexmondUnifiedClient {
           continue;
         }
         if (!res.ok || (json && json.ok === false)) {
-          throw new DexmondError(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, {
+          const rawMsg = json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`;
+          throw new DexmondError(scrubSecretValue(rawMsg, this.apiKey), {
             status: res.status,
             code: json?.error || `http_${res.status}`,
-            payload: json || text,
+            payload: scrubSecretValue(json || text, this.apiKey),
           });
         }
         return json;
       } catch (err) {
-        lastErr = err;
-        if (err instanceof DexmondError && err.status !== 429 && err.status !== 503) throw err;
-        if (attempt >= this.maxRetries) throw err;
+        if (err instanceof DexmondError) {
+          lastErr = err;
+          if (err.status !== 429 && err.status !== 503) throw err;
+        } else {
+          const safeMsg = scrubSecretValue(err?.message || String(err), this.apiKey);
+          const wrapped = new Error(safeMsg);
+          wrapped.name = err?.name || 'Error';
+          if (err?.code) wrapped.code = err.code;
+          lastErr = wrapped;
+        }
+        if (attempt >= this.maxRetries) throw lastErr;
       }
     }
     throw lastErr;
