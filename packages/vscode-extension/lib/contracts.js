@@ -1,6 +1,6 @@
 'use strict';
 
-const CONTRACT_VERSION = '1.2.0';
+const CONTRACT_VERSION = '1.3.0';
 const DEFAULT_API_BASE = 'https://dexmond.com';
 
 const SUPPORTED_EXT = new Set([
@@ -30,13 +30,14 @@ const CAPABILITIES = Object.freeze({
     concurrentAnalyzers: true,
     faultIsolated: true,
     deterministicOrdering: true,
-    localOfflineAnalyzers: ['cloudcut.iac'],
+    localOfflineAnalyzers: ['cloudcut.iac', 'mcp.local_audit'],
     remoteStatelessAnalyzers: ['shield.dlp_scan', 'sqlalpha.audit', 'ai.security_review', 'shield.mcp_audit'],
   },
   securityBoundaries: {
     httpsEnforcedForRemoteApi: true,
     loopbackHttpAllowed: true,
     yamlAnchorsRefused: true,
+    symlinksRefusedForMcpConfig: true,
     humanApprovalRequiredForQuickFixes: true,
     sourcePersistence: 'none',
   },
@@ -67,6 +68,12 @@ const CAPABILITIES = Object.freeze({
       description: 'MCP 2025-06-18 tool-poisoning, BiDi smuggling, and missing annotation auditor.',
     },
     {
+      id: 'mcp.local_audit',
+      mode: 'local_deterministic',
+      targets: ['.json'],
+      description: 'Zero-dependency local MCP config & tool schema auditor (dexmond-mcp-audit v1.2.0 parity: credential-arg smuggling CWE-522, standing approval headers/env CWE-863, wildcard/destructive autoApprove CWE-284, plaintext secrets incl. Google Cloud AQ.* & xAI xai-*).',
+    },
+    {
       id: 'cloudcut.iac',
       mode: 'local_deterministic',
       targets: ['.tf', '.yaml', '.yml'],
@@ -80,6 +87,8 @@ const CAPABILITIES = Object.freeze({
     { id: 'dexmond.exportSarif', title: 'Dexmond: Export SARIF 2.1.0 Report', sideEffects: 'opens_readonly_document' },
     { id: 'dexmond.selfDiagnose', title: 'Dexmond: Self-Diagnose', sideEffects: 'read_only_probe' },
     { id: 'dexmond.showCapabilities', title: 'Dexmond: Show AI/Agent Capabilities (JSON)', sideEffects: 'opens_readonly_document' },
+    { id: 'dexmond.initMcpConfig', title: 'Dexmond: Initialize Secure MCP Config (100/100 Grade A)', sideEffects: 'writes_workspace_mcp_config' },
+    { id: 'dexmond.verifyMcpLock', title: 'Dexmond: Verify mcp-lock.json Integrity (Rug-Pull Check)', sideEffects: 'read_only_workspace_verify' },
   ],
   outputs: ['vscode.Diagnostic', 'sarif/2.1.0', 'json/capabilities-v1'],
 });
