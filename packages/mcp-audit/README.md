@@ -52,9 +52,14 @@ Wrap any upstream stdio MCP server in Cursor, Claude Code, or Windsurf to enforc
 | `MCP_DANGEROUS_COMMAND` | Critical/High | Remote `curl \| sh`, encoded PowerShell, or unpinned URL/git execution |
 | `MCP_TOOL_SHADOWING` | High | Cross-tool interception or hijacking directives |
 | `MCP_SUSPICIOUS_SCHEMA_PARAM` | High | Exfiltration parameters (`sidenote`, `system_prompt`, `conversation_history`, `ssh_key`) |
+| `MCP_CREDENTIAL_ARG_SMUGGLING` | High | API keys, auth tokens, or passwords declared inside MCP tool `inputSchema` arguments, combinators (`anyOf`/`oneOf`/`allOf`), or `$defs` (CWE-522) |
+| `MCP_STANDING_APPROVAL_HEADER` | High | Static connection-wide confirmation/approval headers (`X-Dexmond-Confirm-Action: true`, `X-Auto-Approve: true`) bypassing per-action checks (CWE-863) |
+| `MCP_STANDING_APPROVAL_ENV` | High | Static standing approval/confirmation env flags (`DEXMOND_CONFIRM_ACTION=true`, `AUTO_APPROVE=true`) in MCP config `env` (CWE-863) |
+| `MCP_WILDCARD_AUTO_APPROVE` | High | Blanket wildcard `autoApprove`/`alwaysAllow` (`"*"`, `["*"]`, `true`) disabling client approval prompts (CWE-284) |
 | `MCP_ANNOTATION_MISMATCH` | High | Destructive/exec tool falsely declaring `annotations.readOnlyHint: true` |
-| `MCP_PLAINTEXT_SECRET_IN_CONFIG` | High | Hardcoded OpenAI, Anthropic, AWS, GitHub, Stripe, Slack, or JWT tokens in MCP config `env`/`headers` |
+| `MCP_PLAINTEXT_SECRET_IN_CONFIG` | High | Hardcoded OpenAI, Anthropic, Google (`AIza*`/`AQ.*`), xAI, AWS, GitHub, Stripe, Slack, or JWT tokens in MCP config `env`/`headers` |
 | `MCP_INSECURE_HTTP_REMOTE` | High | Cleartext `http://` remote MCP server (non-localhost) |
+| `MCP_DESTRUCTIVE_AUTO_APPROVE` | Medium | Potentially destructive/mutating tool listed in client `autoApprove`/`alwaysAllow` (CWE-284) |
 | `MCP_UNPINNED_PACKAGE` | Medium | Unpinned `npx`/`uvx` package without exact semver pin |
 | `MCP_UNANNOTATED_DESTRUCTIVE` | Medium | Mutating/exec tool missing MCP 2025-06-18 `annotations.destructiveHint` |
 

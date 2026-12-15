@@ -25,7 +25,7 @@ import {
 import { loadJsonFile } from '../../packages/mcp-audit/lib/discover.mjs';
 import { runShadowMcpAudit } from '../../packages/mcp-audit/lib/shadowScan.mjs';
 
-export const ACTION_VERSION = '1.1.0';
+export const ACTION_VERSION = '1.2.0';
 export const PR_COMMENT_MARKER = '<!-- dexmond-mcp-audit-gate -->';
 
 const SAFE_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

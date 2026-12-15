@@ -25,6 +25,8 @@ const RUNTIME_SECRET_PATTERNS = [
   { kind: 'stripe_key', re: /\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b/g },
   { kind: 'openai_key', re: /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/g },
   { kind: 'anthropic_key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/g },
+  { kind: 'xai_key', re: /\bxai-[A-Za-z0-9_-]{24,}\b/g },
+  { kind: 'google_api_key', re: /\b(?:AIza[0-9A-Za-z_-]{35}|AQ\.[A-Za-z0-9_.-]{20,})\b/g },
   { kind: 'github_pat', re: /\b(?:ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})\b/g },
   { kind: 'slack_token', re: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g },
   { kind: 'pem_private_key', re: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|ED25519\s+)?PRIVATE\s+KEY-----[\s\S]*?-----END\s+(?:RSA\s+|EC\s+|OPENSSH\s+|ED25519\s+)?PRIVATE\s+KEY-----/g },
