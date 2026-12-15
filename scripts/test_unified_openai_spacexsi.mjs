@@ -362,12 +362,24 @@ try {
   await client.execute('I-11', { prompt: 'raw execute', transfer_consent: ['grok'] }, {
     extraHeaders: { 'X-XAI-Key': SYNTHETIC_XAI_KEY },
     confirmAction: true,
+    confirmCall: 'rpc-42:dexmond_openai_data',
   });
   assert.equal(received.at(-1).headers['x-xai-key'], SYNTHETIC_XAI_KEY);
   assert.equal(received.at(-1).headers['x-dexmond-confirm-action'], 'true');
+  assert.equal(received.at(-1).headers['x-dexmond-confirm-call'], 'rpc-42:dexmond_openai_data');
   assertNoSecretInBodyOrUrl(received.at(-1), SYNTHETIC_XAI_KEY);
 
-  console.log('JS UNIFIED OPENAI & SPACEXSI v3.9.0 TESTS PASS: 19 OpenAI methods + 10 SpaceXSI BYOK services + SSE streaming + path-traversal & secret-leak guards verified');
+  // Verify mcp-server schema pruned absent live OpenAI model IDs & removed LLM confirm_action promotion
+  const mcpSrc = await import('node:fs').then((fs) =>
+    fs.readFileSync(new URL('../packages/mcp-server/index.mjs', import.meta.url), 'utf8')
+  );
+  for (const absentId of ['"o4-mini"', '"o3-mini"', '"gpt-image-1-mini"', '"text-moderation-latest"']) {
+    assert.ok(!mcpSrc.includes(absentId), `Absent OpenAI model ID ${absentId} must not be in mcp-server schema`);
+  }
+  assert.ok(mcpSrc.includes('"gpt-image-2.6-sunburst"'), 'Live verified gpt-image-2.6-sunburst should be present');
+  assert.ok(!mcpSrc.includes("if (args?.confirm_action === true)"), 'Untrusted args.confirm_action must not be promoted to X-Dexmond-Confirm-Action');
+
+  console.log('JS UNIFIED OPENAI & SPACEXSI TESTS PASS: OpenAI methods + SpaceXSI BYOK + SSE + live model alignment + r-00 F3 confirmCall verified');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

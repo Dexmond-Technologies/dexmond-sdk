@@ -390,12 +390,14 @@ try:
         {"prompt": "raw execute", "transfer_consent": ["grok"]},
         extra_headers={"X-XAI-Key": SYNTHETIC_XAI_KEY},
         confirm_action=True,
+        confirm_call="rpc-42:dexmond_openai_data",
     )
     assert received[-1]["headers"]["x-xai-key"] == SYNTHETIC_XAI_KEY
     assert received[-1]["headers"]["x-dexmond-confirm-action"] == "true"
+    assert received[-1]["headers"]["x-dexmond-confirm-call"] == "rpc-42:dexmond_openai_data"
     assert_no_secret_in_body_or_url(received[-1], SYNTHETIC_XAI_KEY)
 
-    print("PYTHON UNIFIED OPENAI & SPACEXSI v3.9.0 TESTS PASS: 19 OpenAI methods + 10 SpaceXSI BYOK services + SSE streaming + path-traversal & secret-leak guards verified")
+    print("PYTHON UNIFIED OPENAI & SPACEXSI TESTS PASS: OpenAI methods + SpaceXSI BYOK + SSE + r-00 F3 confirm_call verified")
 finally:
     srv.shutdown()
     srv.server_close()

@@ -511,6 +511,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         idem = (
@@ -532,6 +533,8 @@ class DexmondUnifiedClient:
         headers["Idempotency-Key"] = idem
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         return self._request(
             "POST",
             f"{self.base_url}/v1/execute",
@@ -745,6 +748,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         headers = _sanitize_extra_headers(extra_headers)
@@ -775,6 +779,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-11 (`spacexsi-text`): SpaceXSI Text & Tools BYOK Responses (`grok-4.7` default, `store: false`)."""
@@ -802,6 +807,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-12 (`spacexsi-x-search`): SpaceXSI X Search BYOK Responses."""
@@ -829,6 +835,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-13 (`spacexsi-image`): SpaceXSI Imagine image generation, edit, or deferred status poll (BYOK)."""
@@ -856,6 +863,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-14 (`spacexsi-video`): SpaceXSI Imagine video start, status, edit, or extend (BYOK)."""
@@ -883,6 +891,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-15 (`spacexsi-stt`): SpaceXSI batch Speech-to-Text transcription (BYOK)."""
@@ -910,6 +919,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-16 (`spacexsi-tts`): SpaceXSI Text-to-Speech synthesis or voice listing (BYOK)."""
@@ -937,6 +947,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-17 (`spacexsi-realtime`): Mint ephemeral SpaceXSI Realtime Voice client secret (BYOK)."""
@@ -964,6 +975,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-18 (`spacexsi-stt-stream`): Validate BYOK key & return SpaceXSI streaming STT websocket metadata."""
@@ -991,6 +1003,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-19 (`spacexsi-code`): SpaceXSI sandboxed Python code_interpreter BYOK Responses call."""
@@ -1018,6 +1031,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-20 (`spacexsi-collections`): SpaceXSI Collections file_search BYOK Responses call."""
@@ -1043,6 +1057,7 @@ class DexmondUnifiedClient:
         openai_project: Optional[str] = None,
         openai_organization: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         include_key: bool = True,
@@ -1056,6 +1071,8 @@ class DexmondUnifiedClient:
             headers["X-OpenAI-Organization"] = _validate_header_string(openai_organization, "X-OpenAI-Organization")
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         if idempotency_key:
             headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
         return headers
@@ -1590,6 +1607,7 @@ class DexmondUnifiedClient:
         *,
         anthropic_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         include_key: bool = True,
@@ -1599,6 +1617,8 @@ class DexmondUnifiedClient:
             headers["X-Anthropic-Key"] = _validate_header_string(anthropic_key, "X-Anthropic-Key")
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         if idempotency_key:
             headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
         return headers
@@ -1720,6 +1740,7 @@ class DexmondUnifiedClient:
         *,
         gemini_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         include_key: bool = True,
@@ -1729,6 +1750,8 @@ class DexmondUnifiedClient:
             headers["X-Gemini-Key"] = _validate_header_string(gemini_key, "X-Gemini-Key")
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         if idempotency_key:
             headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
         return headers

@@ -41,6 +41,8 @@ export interface OpenAiRequestOptions {
   openaiOrganization?: string;
   /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`) for destructive/high-cost ops. */
   confirmAction?: boolean;
+  /** Single-use per-call MCP confirmation binding (`X-Dexmond-Confirm-Call: <jsonrpc_id>:<tool_name>`, r-00 F3). */
+  confirmCall?: string;
   /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
   signReceipt?: boolean;
   /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
