@@ -16,6 +16,7 @@ from .middleware import (
     guard_openai_messages,
 )
 from .unified import (
+    CLOUDCUT_SCAN_ID_RE,
     DEFAULT_COMMERCE_BASE_URL,
     DEFAULT_UNIFIED_BASE_URL,
     DexmondUnifiedClient,
@@ -28,6 +29,7 @@ __all__ = [
     "DexmondClient",
     "DexmondUnifiedClient",
     "DexmondAPIError",
+    "CLOUDCUT_SCAN_ID_RE",
     "DEFAULT_UNIFIED_BASE_URL",
     "DEFAULT_COMMERCE_BASE_URL",
     "discover_modules",

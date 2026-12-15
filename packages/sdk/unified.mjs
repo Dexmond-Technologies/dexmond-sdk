@@ -34,6 +34,178 @@ const OPENAI_DATA_PREFIXES = new Set([
 ]);
 const OPENAI_DATA_METHODS = new Set(['GET', 'POST', 'DELETE']);
 const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
+export const CLOUDCUT_SCAN_ID_RE = /^cc_tf_[0-9a-f]{16}$/;
+export const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
+
+function validateCloudcutScanId(scanId) {
+  if (typeof scanId !== 'string' || !CLOUDCUT_SCAN_ID_RE.test(scanId)) {
+    throw new DexmondError(
+      'Invalid CloudCut scanId: expected exact format cc_tf_<16 lowercase hex chars>.',
+      {
+        status: 400,
+        code: 'INVALID_SCAN_ID',
+      }
+    );
+  }
+  return scanId;
+}
+
+function buildCloudcutTerraformPayload(params, opts = {}) {
+  if (!params || typeof params !== 'object' || Array.isArray(params)) {
+    throw new DexmondError(
+      'CloudCut Terraform scan params must be an object with terraform_hcl, terraform_json, or terraform_files.',
+      {
+        status: 400,
+        code: 'INVALID_CLOUDCUT_PARAMS',
+      }
+    );
+  }
+
+  const payload = {};
+  let hasTerraformInput = false;
+
+  if (params.terraform_hcl !== undefined && params.terraform_hcl !== null) {
+    if (typeof params.terraform_hcl !== 'string') {
+      throw new DexmondError('terraform_hcl must be a string.', { status: 400, code: 'INVALID_CLOUDCUT_PARAMS' });
+    }
+    if (params.terraform_hcl.trim().length > 0) {
+      payload.terraform_hcl = params.terraform_hcl;
+      hasTerraformInput = true;
+    }
+  }
+
+  if (params.terraform_json !== undefined && params.terraform_json !== null) {
+    if (typeof params.terraform_json === 'string') {
+      if (params.terraform_json.trim().length > 0) {
+        payload.terraform_json = params.terraform_json;
+        hasTerraformInput = true;
+      }
+    } else if (typeof params.terraform_json === 'object' && !Array.isArray(params.terraform_json)) {
+      if (Object.keys(params.terraform_json).length > 0) {
+        payload.terraform_json = params.terraform_json;
+        hasTerraformInput = true;
+      }
+    } else {
+      throw new DexmondError('terraform_json must be a JSON string or plain object.', {
+        status: 400,
+        code: 'INVALID_CLOUDCUT_PARAMS',
+      });
+    }
+  }
+
+  if (params.terraform_files !== undefined && params.terraform_files !== null) {
+    if (!Array.isArray(params.terraform_files)) {
+      throw new DexmondError('terraform_files must be an array of { path, content } objects.', {
+        status: 400,
+        code: 'INVALID_CLOUDCUT_PARAMS',
+      });
+    }
+    const cleanFiles = [];
+    for (const entry of params.terraform_files) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+        throw new DexmondError('Each terraform_files entry must be a { path, content } object.', {
+          status: 400,
+          code: 'INVALID_CLOUDCUT_PARAMS',
+        });
+      }
+      if (typeof entry.path !== 'string' || !entry.path.trim() || typeof entry.content !== 'string') {
+        throw new DexmondError('Each terraform_files entry requires string path and string content.', {
+          status: 400,
+          code: 'INVALID_CLOUDCUT_PARAMS',
+        });
+      }
+      const p = entry.path.trim();
+      const segs = p.split(/[\\/]/);
+      if (
+        CONTROL_CHAR_RE.test(p)
+        || p.startsWith('/')
+        || p.startsWith('\\')
+        || /^[A-Za-z]:/.test(p)
+        || segs.includes('..')
+      ) {
+        throw new DexmondError(`Invalid terraform_files path "${p}": path traversal or absolute path rejected.`, {
+          status: 400,
+          code: 'INVALID_PATH_PARAM',
+        });
+      }
+      cleanFiles.push({ path: p, content: entry.content });
+    }
+    if (cleanFiles.length > 0) {
+      payload.terraform_files = cleanFiles;
+      hasTerraformInput = true;
+    }
+  }
+
+  if (!hasTerraformInput) {
+    throw new DexmondError(
+      'CloudCut Terraform scan requires at least one Terraform input: terraform_hcl, terraform_json, or terraform_files.',
+      {
+        status: 400,
+        code: 'MISSING_TERRAFORM_INPUT',
+      }
+    );
+  }
+
+  if (params.variables !== undefined) {
+    if (!params.variables || typeof params.variables !== 'object' || Array.isArray(params.variables)) {
+      throw new DexmondError('variables must be a plain object.', { status: 400, code: 'INVALID_CLOUDCUT_PARAMS' });
+    }
+    payload.variables = params.variables;
+  }
+
+  if (params.include_remediation_diffs !== undefined) {
+    payload.include_remediation_diffs = Boolean(params.include_remediation_diffs);
+  }
+
+  if (params.severity_threshold !== undefined && params.severity_threshold !== null) {
+    const sev = String(params.severity_threshold).trim().toLowerCase();
+    if (!CLOUDCUT_VALID_SEVERITIES.has(sev)) {
+      throw new DexmondError(
+        `Invalid severity_threshold "${params.severity_threshold}". Expected one of: low, medium, high, critical.`,
+        {
+          status: 400,
+          code: 'INVALID_SEVERITY_THRESHOLD',
+        }
+      );
+    }
+    payload.severity_threshold = sev;
+  }
+
+  if (params.max_paths !== undefined && params.max_paths !== null) {
+    if (!Number.isInteger(params.max_paths) || params.max_paths <= 0) {
+      throw new DexmondError('max_paths must be a positive integer.', { status: 400, code: 'INVALID_CLOUDCUT_PARAMS' });
+    }
+    payload.max_paths = params.max_paths;
+  }
+
+  if (params.max_budget !== undefined && params.max_budget !== null) {
+    if (typeof params.max_budget !== 'number' || !Number.isFinite(params.max_budget) || params.max_budget < 0) {
+      throw new DexmondError('max_budget must be a non-negative finite number.', {
+        status: 400,
+        code: 'INVALID_CLOUDCUT_PARAMS',
+      });
+    }
+    payload.max_budget = params.max_budget;
+  }
+
+  if (params.kubernetes_yaml !== undefined && params.kubernetes_yaml !== null) {
+    if (typeof params.kubernetes_yaml !== 'string') {
+      throw new DexmondError('kubernetes_yaml must be a string.', { status: 400, code: 'INVALID_CLOUDCUT_PARAMS' });
+    }
+    if (params.kubernetes_yaml.trim().length > 0) {
+      payload.kubernetes_yaml = params.kubernetes_yaml;
+    }
+  }
+
+  const signReceipt = params.sign_receipt !== undefined ? Boolean(params.sign_receipt) : Boolean(opts.signReceipt);
+  if (signReceipt) {
+    payload.sign_receipt = true;
+  } else if (params.sign_receipt === false) {
+    payload.sign_receipt = false;
+  }
+
+  return payload;
+}
 
 function validateHeaderString(value, label) {
   const s = String(value);
@@ -557,6 +729,36 @@ export class DexmondUnifiedClient {
     if (kubernetesYaml) params.kubernetes_yaml = kubernetesYaml;
     if (maxBudget !== undefined) params.max_budget = maxBudget;
     return this.execute('E-04', params, { signReceipt });
+  }
+
+  /**
+   * Run the CloudCut Multi-Cloud Terraform Security Engine v2 (`POST /v1/cloudcut/terraform/scan`).
+   * Validates at least one Terraform input (`terraform_hcl`, `terraform_json`, or `terraform_files`) before sending.
+   */
+  async cloudcutTerraformScan(params, opts = {}) {
+    const payload = buildCloudcutTerraformPayload(params, opts);
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return this._fetchJson(`${this.baseUrl}/v1/cloudcut/terraform/scan`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  }
+
+  /**
+   * Retrieve a tenant-isolated CloudCut Terraform v2 scan by ID (`GET /v1/cloudcut/scans/:scanId`).
+   * Strictly validates `^cc_tf_[0-9a-f]{16}$` client-side to prevent path injection.
+   */
+  async getCloudcutScan(scanId, opts = {}) {
+    const validId = validateCloudcutScanId(scanId);
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    return this._fetchJson(`${this.baseUrl}/v1/cloudcut/scans/${encodeURIComponent(validId)}`, {
+      method: 'GET',
+      headers,
+    });
   }
 
   async execute(serviceId, params = {}, opts = {}) {

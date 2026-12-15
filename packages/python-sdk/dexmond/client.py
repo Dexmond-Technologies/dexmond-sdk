@@ -345,6 +345,14 @@ class DexmondClient:
     def compile_sentinel_policy(self, rules: List[Dict[str, Any]], **kwargs: Any) -> Dict[str, Any]:
         return self.unified().compile_sentinel_policy(rules, **kwargs)
 
+    def cloudcut_terraform_scan(self, params: Optional[Dict[str, Any]] = None, **kwargs: Any) -> Dict[str, Any]:
+        """Run CloudCut Terraform Security Engine v2 (`POST /v1/cloudcut/terraform/scan`)."""
+        return self.unified().cloudcut_terraform_scan(params, **kwargs)
+
+    def get_cloudcut_scan(self, scan_id: str, **kwargs: Any) -> Dict[str, Any]:
+        """Retrieve a tenant-isolated CloudCut Terraform v2 scan (`GET /v1/cloudcut/scans/{scan_id}`)."""
+        return self.unified().get_cloudcut_scan(scan_id, **kwargs)
+
     def _request(
         self,
         method: str,
