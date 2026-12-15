@@ -1,0 +1,51 @@
+# Publish @dexmond/mcp-server (packages/mcp-server) to npm with provenance.
+# Triggers:
+#   - Push tag: git tag mcp-server-v2.8.0 && git push origin mcp-server-v2.8.0
+#   - Manual workflow_dispatch (dry_run=true by default)
+# Auth: npm OIDC Trusted Publishing (id-token: write).
+name: Publish @dexmond/mcp-server to npm
+
+on:
+  push:
+    tags:
+      - 'mcp-server-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Verify, test, and pack without publishing to npm"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  verify_and_publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+
+      - name: Verify, Test & Pack @dexmond/mcp-server
+        working-directory: packages/mcp-server
+        run: |
+          node --check index.mjs
+          node ../../scripts/test_mcp_stdio.mjs
+          npm pack --dry-run
+
+      - name: Publish @dexmond/mcp-server to npm
+        if: ${{ startsWith(github.ref, 'refs/tags/mcp-server-v') || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}
+        working-directory: packages/mcp-server
+        run: |
+          npm --version
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VER=$(node -p "require('./package.json').version")
+          if npm view "${PKG_NAME}@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "Skipping ${PKG_NAME}@${PKG_VER}: already published on npm."
+          else
+            npm publish --provenance --access public
+          fi
