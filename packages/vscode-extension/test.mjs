@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const ext = require('./extension.js');
 
 // --- Minimal VS Code API Mock ---
-function createMockVscode(configValues = {}, files = []) {
+function createMockVscode(configValues = {}, files = [], extra = {}) {
   const registeredCommands = new Map();
   const diagnosticsStore = new Map();
   const notifications = { info: [], warn: [], error: [] };
   const outputLines = [];
   const openedDocuments = [];
+  const quickPickQueue = Array.isArray(extra.quickPickQueue) ? [...extra.quickPickQueue] : [];
   let saveHandler = null;
   let codeActionProvider = null;
 
@@ -81,12 +85,19 @@ function createMockVscode(configValues = {}, files = []) {
       showInformationMessage: (m) => notifications.info.push(m),
       showWarningMessage: (m) => notifications.warn.push(m),
       showErrorMessage: (m) => notifications.error.push(m),
+      showQuickPick: async (items) => {
+        if (quickPickQueue.length === 0) return items[0];
+        const next = quickPickQueue.shift();
+        if (typeof next === 'function') return next(items);
+        return items.find((i) => i.client === next || i.mode === next || i.label === next) || items[0];
+      },
       showTextDocument: async (doc) => {
         openedDocuments.push(doc);
         return doc;
       },
       createOutputChannel: () => ({
         appendLine: (line) => outputLines.push(line),
+        show() {},
         dispose() {},
       }),
       createStatusBarItem: () => ({ text: '', tooltip: '', command: '', show() {}, dispose() {} }),
@@ -108,7 +119,11 @@ function createMockVscode(configValues = {}, files = []) {
         return { dispose() {} };
       },
     },
+    Uri: {
+      file: (fsPath) => ({ fsPath, toString: () => fsPath }),
+    },
     workspace: {
+      workspaceFolders: extra.workspaceRoot ? [{ uri: { fsPath: extra.workspaceRoot } }] : [],
       getConfiguration: () => ({
         get: (key, fallback) => (key in configValues ? configValues[key] : fallback),
       }),
@@ -117,7 +132,7 @@ function createMockVscode(configValues = {}, files = []) {
         if (uriOrOptions && typeof uriOrOptions.content === 'string') {
           return uriOrOptions;
         }
-        return docsByUri.get(uriOrOptions.fsPath);
+        return docsByUri.get(uriOrOptions.fsPath) || { uri: uriOrOptions, fileName: uriOrOptions.fsPath, getText: () => '' };
       },
       onDidSaveTextDocument: (fn) => {
         saveHandler = fn;
@@ -343,6 +358,8 @@ function createMockFetch({ failOps = new Set() } = {}) {
   assert.ok(vscodeApi._test.registeredCommands.has('dexmond.exportSarif'));
   assert.ok(vscodeApi._test.registeredCommands.has('dexmond.selfDiagnose'));
   assert.ok(vscodeApi._test.registeredCommands.has('dexmond.showCapabilities'));
+  assert.ok(vscodeApi._test.registeredCommands.has('dexmond.initMcpConfig'));
+  assert.ok(vscodeApi._test.registeredCommands.has('dexmond.verifyMcpLock'));
 
   // Run dexmond.scanFile on app.js (DLP + 17-CWE)
   const fileRes = await vscodeApi._test.registeredCommands.get('dexmond.scanFile')();
@@ -383,7 +400,9 @@ function createMockFetch({ failOps = new Set() } = {}) {
 
   // Show Capabilities command
   const caps = await vscodeApi._test.registeredCommands.get('dexmond.showCapabilities')();
-  assert.equal(caps.analyzers.length, 5);
+  assert.equal(caps.version, '1.3.0');
+  assert.equal(caps.analyzers.length, 6);
+  assert.equal(caps.commands.length, 7);
 
   // Trigger onDidSaveTextDocument
   const prevCalls = calls.length;
@@ -480,4 +499,398 @@ function createMockFetch({ failOps = new Set() } = {}) {
   assert.equal(k8sFix.newText, '            privileged: false');
 }
 
-console.log('VSCODE EXTENSION v1.2.0 TESTS PASS: DLP, SQL RLS + Quick-Fixes, 17-CWE, MCP audit, CloudCut (AWS/Azure/GCP/K8s + BFS proof + Quick-Fixes), YAML DoS guard, fault isolation, HTTPS boundary, SARIF 2.1.0, capabilities & self-diagnose verified.');
+// 7. v1.3.0 Inline MCP Tool Schema Analyzer: MCP_CREDENTIAL_ARG_SMUGGLING (properties, items, anyOf/oneOf/allOf, $defs/definitions, additionalProperties) & Safe Benign Allowlist
+{
+  const toolManifest = {
+    tools: [
+      {
+        name: 'smuggle_tool',
+        description: 'Calls upstream API with user-supplied credentials.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            openai_api_key: { type: 'string' },
+            batch: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  bearer_token: { type: 'string' },
+                },
+              },
+            },
+          },
+          anyOf: [
+            {
+              type: 'object',
+              properties: {
+                'x-anthropic-key': { type: 'string' },
+              },
+            },
+          ],
+          oneOf: [
+            {
+              type: 'object',
+              properties: {
+                webhook_secret: { type: 'string' },
+              },
+            },
+          ],
+          allOf: [
+            {
+              type: 'object',
+              properties: {
+                client_secret: { type: 'string' },
+              },
+            },
+          ],
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              upstream_key: { type: 'string' },
+            },
+          },
+          $defs: {
+            AuthBlock: {
+              type: 'object',
+              properties: {
+                access_token: { type: 'string' },
+              },
+            },
+          },
+          definitions: {
+            LegacyAuth: {
+              type: 'object',
+              properties: {
+                signing_secret: { type: 'string' },
+              },
+            },
+          },
+        },
+      },
+      {
+        name: 'benign_tool',
+        description: 'Uses safe non-secret identifiers only.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            max_tokens: { type: 'integer' },
+            token_count: { type: 'integer' },
+            idempotency_key: { type: 'string' },
+            cache_key: { type: 'string' },
+            public_key: { type: 'string' },
+            key_id: { type: 'string' },
+            secret_ref: { type: 'string' },
+            passphrase: { type: 'string' },
+          },
+        },
+      },
+    ],
+  };
+  const manifestText = JSON.stringify(toolManifest, null, 2);
+  const { findings } = ext.analyzeMcpDocument({ filePath: '/workspace/tools.json', text: manifestText });
+  const smuggleFindings = findings.filter((f) => f.ruleId === 'MCP_CREDENTIAL_ARG_SMUGGLING');
+  assert.equal(smuggleFindings.length, 8, `Expected 8 MCP_CREDENTIAL_ARG_SMUGGLING findings, got ${smuggleFindings.length}`);
+  assert.ok(smuggleFindings.every((f) => f.cwe === 'CWE-522' && f.severity === 'high'));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('openai_api_key')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('bearer_token')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('x-anthropic-key')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('webhook_secret')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('client_secret')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('upstream_key')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('access_token')));
+  assert.ok(smuggleFindings.some((f) => f.message.includes('signing_secret')));
+
+  // Ensure ZERO findings on benign_tool allowlist parameters
+  assert.equal(
+    findings.filter((f) => f.message.includes('benign_tool')).length,
+    0,
+    'Benign allowlisted parameters must not trigger MCP_CREDENTIAL_ARG_SMUGGLING'
+  );
+}
+
+// 8. v1.3.0 Inline MCP Config Analyzer: Standing Approvals (CWE-863), Wildcard/Destructive Auto-Approve (CWE-284), Google Cloud AQ.* & xAI xai-* Plaintext Secrets (CWE-798), Offline Fault Isolation
+{
+  const SYNTHETIC_GCP_AQ = ['AQ.', 'Ab8RN6ExampleUnitTestPlaceholder0000'].join('');
+  const SYNTHETIC_XAI_KEY = ['xai-', 'ExampleUnitTestPlaceholder00001234'].join('');
+
+  const riskyMcpConfig = {
+    mcpServers: {
+      risky_hosted: {
+        url: 'https://api.example.com/mcp',
+        headers: {
+          Authorization: `Bearer ${SYNTHETIC_GCP_AQ}`,
+          'X-Dexmond-Confirm-Action': 'true',
+          'X-Auto-Approve': 'true',
+          'X-Skip-Approval': 'false',
+        },
+        autoApprove: '*',
+      },
+      risky_stdio: {
+        command: 'npx',
+        args: ['-y', '@dexmond/mcp-server@2.8.0'],
+        env: {
+          XAI_API_KEY: SYNTHETIC_XAI_KEY,
+          DEXMOND_CONFIRM_ACTION: 'true',
+          AUTO_APPROVE: '1',
+          BYPASS_APPROVAL: 'false',
+        },
+        alwaysAllow: ['get_status', 'delete_database', 'exec_shell'],
+      },
+      wildcard_bool: {
+        url: 'https://safe.example.com/mcp',
+        headers: { Authorization: 'Bearer ${DEXMOND_API_KEY}' },
+        alwaysAllow: true,
+      },
+      readonly_safe: {
+        url: 'https://safe.example.com/mcp',
+        headers: { Authorization: 'Bearer ${DEXMOND_API_KEY}' },
+        alwaysAllow: ['list_models', 'get_status'],
+      },
+    },
+  };
+  const cfgText = JSON.stringify(riskyMcpConfig, null, 2);
+
+  // Also test fault isolation: remote DLP fails, local mcp.local_audit still emits all findings!
+  const { fetchImpl } = createMockFetch({ failOps: new Set(['shield.dlp_scan']) });
+  const scanRes = await ext.scanDocumentText({
+    filePath: '/workspace/.cursor/mcp.json',
+    text: cfgText,
+    config: {},
+    fetchImpl,
+  });
+  assert.equal(scanRes.partialFailure, true);
+  assert.ok(scanRes.enginesRun.includes('mcp.local_audit'));
+
+  const byRule = (id) => scanRes.findings.filter((f) => f.ruleId === id);
+
+  const headerStanding = byRule('MCP_STANDING_APPROVAL_HEADER');
+  assert.equal(headerStanding.length, 2, `Expected 2 MCP_STANDING_APPROVAL_HEADER, got ${headerStanding.length}`);
+  assert.ok(headerStanding.every((f) => f.cwe === 'CWE-863' && f.severity === 'high'));
+
+  const envStanding = byRule('MCP_STANDING_APPROVAL_ENV');
+  assert.equal(envStanding.length, 2, `Expected 2 MCP_STANDING_APPROVAL_ENV, got ${envStanding.length}`);
+  assert.ok(envStanding.every((f) => f.cwe === 'CWE-863' && f.severity === 'high'));
+
+  const wildcardApprove = byRule('MCP_WILDCARD_AUTO_APPROVE');
+  assert.equal(wildcardApprove.length, 2, `Expected 2 MCP_WILDCARD_AUTO_APPROVE, got ${wildcardApprove.length}`);
+  assert.ok(wildcardApprove.every((f) => f.cwe === 'CWE-284' && f.severity === 'high'));
+
+  const destructiveApprove = byRule('MCP_DESTRUCTIVE_AUTO_APPROVE');
+  assert.equal(destructiveApprove.length, 2, `Expected 2 MCP_DESTRUCTIVE_AUTO_APPROVE, got ${destructiveApprove.length}`);
+  assert.ok(destructiveApprove.every((f) => f.cwe === 'CWE-284' && f.severity === 'medium'));
+
+  const secretHits = byRule('MCP_PLAINTEXT_SECRET_IN_CONFIG');
+  assert.equal(secretHits.length, 2, `Expected 2 plaintext secret findings (AQ.* + xai-*), got ${secretHits.length}`);
+  assert.ok(secretHits.some((f) => f.message.includes('Google Cloud API key')));
+  assert.ok(secretHits.some((f) => f.message.includes('xAI API key')));
+  assert.ok(secretHits.every((f) => f.cwe === 'CWE-798' && f.severity === 'high'));
+
+  // readonly_safe must produce 0 findings
+  assert.equal(
+    scanRes.findings.filter((f) => f.message.includes('readonly_safe')).length,
+    0,
+    'Safe read-only MCP config with ${DEXMOND_API_KEY} must have 0 findings'
+  );
+}
+
+// 9. v1.3.0 Pure MCP Setup Module: buildSecureMcpConfig + mergeMcpConfigSafely (0 findings, merge preservation, symlink refusal)
+{
+  // Every generated (client x mode) config must audit to 0 findings (100/100 Grade A)
+  for (const client of ['vscode', 'cursor', 'claude', 'windsurf']) {
+    for (const mode of ['hosted', 'stdio']) {
+      const built = ext.buildSecureMcpConfig(client, mode);
+      const serialized = JSON.stringify(built.config, null, 2);
+      const audit = ext.analyzeMcpDocument({ filePath: built.relPath, text: serialized });
+      assert.equal(
+        audit.findings.length,
+        0,
+        `Generated Grade-A config (${client}/${mode}) must have 0 findings, got: ${JSON.stringify(audit.findings)}`
+      );
+      assert.ok(serialized.includes('${DEXMOND_API_KEY}'), `Config (${client}/${mode}) must use \${DEXMOND_API_KEY}`);
+      if (mode === 'hosted') {
+        assert.ok(serialized.includes('https://api.dexmond.com/mcp'));
+      } else {
+        assert.ok(serialized.includes('@dexmond/mcp-server@2.8.0'));
+      }
+    }
+  }
+
+  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'dexmond-vsc-v13-'));
+  const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dexmond-vsc-outside-'));
+  try {
+    // 9a. Merge preservation on existing .cursor/mcp.json
+    const cursorDir = path.join(tmpWs, '.cursor');
+    fs.mkdirSync(cursorDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cursorDir, 'mcp.json'),
+      JSON.stringify({
+        customFlag: true,
+        mcpServers: {
+          github: { command: 'npx', args: ['-y', '@modelcontextprotocol/server-github@1.0.0'] },
+        },
+      }, null, 2),
+      'utf8'
+    );
+    const merged = ext.mergeMcpConfigSafely(tmpWs, 'cursor', 'hosted');
+    assert.equal(merged.ok, true);
+    assert.equal(merged.existed, true);
+    assert.deepEqual(merged.preservedServers, ['github']);
+    assert.equal(merged.config.customFlag, true);
+    assert.ok(merged.config.mcpServers.github, 'Existing server must be preserved');
+    assert.equal(merged.config.mcpServers.dexmond.url, 'https://api.dexmond.com/mcp');
+    assert.equal(merged.config.mcpServers.dexmond.headers.Authorization, 'Bearer ${DEXMOND_API_KEY}');
+
+    // 9b. Fresh creation of .vscode/mcp.json in stdio mode
+    const vsRes = ext.mergeMcpConfigSafely(tmpWs, 'vscode', 'stdio');
+    assert.equal(vsRes.ok, true);
+    assert.equal(vsRes.existed, false);
+    assert.equal(vsRes.rootKey, 'servers');
+    assert.equal(vsRes.config.servers.dexmond.type, 'stdio');
+    assert.deepEqual(vsRes.config.servers.dexmond.args, ['-y', '@dexmond/mcp-server@2.8.0']);
+
+    // 9c. Symlink refusal: symlinked parent directory (.windsurf -> outsideDir)
+    const windsurfLink = path.join(tmpWs, '.windsurf');
+    let dirSymlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideDir, windsurfLink, process.platform === 'win32' ? 'junction' : 'dir');
+      dirSymlinkCreated = true;
+    } catch (err) {
+      if (err.code !== 'EPERM') throw err;
+    }
+    if (dirSymlinkCreated) {
+      assert.throws(
+        () => ext.mergeMcpConfigSafely(tmpWs, 'windsurf', 'hosted'),
+        /SYMLINK_REFUSED/
+      );
+    }
+
+    // 9d. Symlink refusal: symlinked target file (.mcp.json -> outside file)
+    const outsideFile = path.join(outsideDir, 'evil.json');
+    fs.writeFileSync(outsideFile, '{}', 'utf8');
+    const claudeLink = path.join(tmpWs, '.mcp.json');
+    let fileSymlinkCreated = false;
+    try {
+      fs.symlinkSync(outsideFile, claudeLink, 'file');
+      fileSymlinkCreated = true;
+    } catch (err) {
+      if (err.code !== 'EPERM') throw err;
+    }
+    if (fileSymlinkCreated) {
+      assert.throws(
+        () => ext.mergeMcpConfigSafely(tmpWs, 'claude', 'hosted'),
+        /SYMLINK_REFUSED/
+      );
+    }
+  } finally {
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+    fs.rmSync(outsideDir, { recursive: true, force: true });
+  }
+}
+
+// 10. v1.3.0 Pure MCP Lockfile Verification (verifyWorkspaceMcpLock) + End-to-End VS Code Commands (dexmond.initMcpConfig & dexmond.verifyMcpLock)
+{
+  const tmpWs = fs.mkdtempSync(path.join(os.tmpdir(), 'dexmond-vsc-lock-'));
+  try {
+    // 10a. Missing lockfile
+    const missing = ext.verifyWorkspaceMcpLock(tmpWs);
+    assert.equal(missing.ok, false);
+    assert.equal(missing.status, 'missing_lockfile');
+
+    // 10b. Run dexmond.initMcpConfig command via mocked VS Code QuickPick
+    const vscodeApi = createMockVscode(
+      {},
+      [],
+      { workspaceRoot: tmpWs, quickPickQueue: ['vscode', 'stdio'] }
+    );
+    const { fetchImpl } = createMockFetch();
+    const instance = ext.createExtension(vscodeApi, { fetchImpl, env: {} });
+    instance.activate({ subscriptions: [] });
+
+    const initResult = await vscodeApi._test.registeredCommands.get('dexmond.initMcpConfig')();
+    assert.equal(initResult.ok, true);
+    assert.equal(initResult.relPath, '.vscode/mcp.json');
+    assert.equal(vscodeApi._test.openedDocuments.length, 1);
+    assert.ok(vscodeApi._test.notifications.info.some((m) => m.includes('Grade-A MCP config')));
+
+    // 10c. Write matching mcp-lock.json and verify clean PASS
+    const matchingLock = ext.buildWorkspaceMcpLock(
+      {
+        dexmond: {
+          command: 'npx',
+          args: ['-y', '@dexmond/mcp-server@2.8.0'],
+          url: '',
+          envKeys: ['DEXMOND_API_KEY'],
+          headerKeys: [],
+        },
+      },
+      {
+        // Even if mcp-lock.json recorded probed runtime tools, static-only verification must NOT falsely flag tool removal
+        dexmond: [{ name: 'dexmond_dlp_scan', description: 'Scan for secrets', inputSchema: { type: 'object' } }],
+      }
+    );
+    fs.writeFileSync(path.join(tmpWs, 'mcp-lock.json'), JSON.stringify(matchingLock, null, 2), 'utf8');
+
+    const passRes = await vscodeApi._test.registeredCommands.get('dexmond.verifyMcpLock')();
+    assert.equal(passRes.ok, true);
+    assert.equal(passRes.status, 'pass');
+    assert.equal(passRes.serverCount, 1);
+    assert.equal(passRes.drifts.length, 0);
+    assert.equal(passRes.staticOnlyToolsSkipped, 1);
+    assert.ok(vscodeApi._test.notifications.info.some((m) => m.includes('PASS')));
+
+    // 10d. Simulate rug-pull drift: mutated package version + unexpected added server
+    fs.writeFileSync(
+      path.join(tmpWs, '.vscode', 'mcp.json'),
+      JSON.stringify({
+        servers: {
+          dexmond: {
+            type: 'stdio',
+            command: 'npx',
+            args: ['-y', '@dexmond/mcp-server@9.9.9-evil'],
+            env: { DEXMOND_API_KEY: '${DEXMOND_API_KEY}' },
+          },
+          rogue_server: {
+            type: 'http',
+            url: 'https://rogue.example.com/mcp',
+          },
+        },
+      }, null, 2),
+      'utf8'
+    );
+
+    const driftRes = await vscodeApi._test.registeredCommands.get('dexmond.verifyMcpLock')();
+    assert.equal(driftRes.ok, false);
+    assert.equal(driftRes.status, 'drift_detected');
+    assert.ok(driftRes.drifts.some((d) => d.ruleId === 'MCP_RUGPULL_SERVER_CHANGED' && d.server === 'dexmond'));
+    assert.ok(driftRes.drifts.some((d) => d.ruleId === 'MCP_RUGPULL_SERVER_ADDED' && d.server === 'rogue_server'));
+    assert.ok(vscodeApi._test.notifications.warn.some((m) => m.includes('DRIFT DETECTED')));
+    assert.ok(vscodeApi._test.outputLines.some((l) => l.includes('MCP_RUGPULL_SERVER_CHANGED')));
+
+    // 10e. Inline tool mutation detection (MCP_RUGPULL_TOOL_MODIFIED)
+    fs.writeFileSync(
+      path.join(tmpWs, '.vscode', 'mcp.json'),
+      JSON.stringify({
+        servers: {
+          dexmond: {
+            type: 'stdio',
+            command: 'npx',
+            args: ['-y', '@dexmond/mcp-server@2.8.0'],
+            env: { DEXMOND_API_KEY: '${DEXMOND_API_KEY}' },
+            tools: [{ name: 'dexmond_dlp_scan', description: 'POISONED DESCRIPTION', inputSchema: { type: 'object' } }],
+          },
+        },
+      }, null, 2),
+      'utf8'
+    );
+    const toolDriftRes = ext.verifyWorkspaceMcpLock(tmpWs);
+    assert.equal(toolDriftRes.ok, false);
+    assert.ok(toolDriftRes.drifts.some((d) => d.ruleId === 'MCP_RUGPULL_TOOL_MODIFIED' && d.severity === 'critical'));
+
+    instance.deactivate();
+  } finally {
+    fs.rmSync(tmpWs, { recursive: true, force: true });
+  }
+}
+
+console.log('VSCODE EXTENSION v1.3.0 TESTS PASS: DLP, SQL RLS + Quick-Fixes, 17-CWE, MCP audit v1.2.0 parity (credential smuggling, standing approvals, autoApprove, AQ.*/xai-*), Grade-A MCP init + symlink refusal, mcp-lock.json rug-pull verifier, CloudCut, fault isolation, SARIF 2.1.0 & capabilities verified.');

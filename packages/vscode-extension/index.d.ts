@@ -20,7 +20,7 @@ export interface CloudCutFindingMetadata {
 }
 
 export interface DexmondFinding {
-  engine: 'shield.dlp_scan' | 'sqlalpha.audit' | 'ai.security_review' | 'shield.mcp_audit' | 'cloudcut.iac' | string;
+  engine: 'shield.dlp_scan' | 'sqlalpha.audit' | 'ai.security_review' | 'shield.mcp_audit' | 'mcp.local_audit' | 'cloudcut.iac' | string;
   ruleId: string;
   severity: 'critical' | 'high' | 'medium' | 'low' | 'info' | string;
   cwe: string | null;
@@ -88,6 +88,7 @@ export interface ExtensionCapabilities {
     readonly httpsEnforcedForRemoteApi: boolean;
     readonly loopbackHttpAllowed: boolean;
     readonly yamlAnchorsRefused: boolean;
+    readonly symlinksRefusedForMcpConfig: boolean;
     readonly humanApprovalRequiredForQuickFixes: boolean;
     readonly sourcePersistence: string;
   };
@@ -161,6 +162,98 @@ export function buildCloudCutQuickFixPatch(
   docText: string,
   diagnostic: { code?: string; message?: string; range?: { start?: { line?: number } } }
 ): QuickFixPatch | null;
+
+export type McpClientId = 'vscode' | 'cursor' | 'claude' | 'windsurf';
+export type McpTransportMode = 'hosted' | 'stdio';
+
+export interface SecureMcpConfigResult {
+  client: McpClientId;
+  mode: McpTransportMode;
+  relPath: string;
+  rootKey: 'servers' | 'mcpServers';
+  entry: Record<string, unknown>;
+  config: Record<string, Record<string, Record<string, unknown>>>;
+}
+
+export interface MergeMcpConfigResult {
+  ok: true;
+  filePath: string;
+  relPath: string;
+  client: McpClientId;
+  mode: McpTransportMode;
+  rootKey: 'servers' | 'mcpServers';
+  existed: boolean;
+  preservedServers: string[];
+  config: Record<string, unknown>;
+}
+
+export interface McpLockDriftFinding {
+  ruleId: string;
+  severity: 'critical' | 'high' | 'medium' | 'low' | 'info' | string;
+  source: string;
+  server: string | null;
+  tool?: string;
+  cwe?: string;
+  message: string;
+  remediation: string;
+}
+
+export interface VerifyWorkspaceMcpLockResult {
+  ok: boolean;
+  status: 'pass' | 'drift_detected' | 'missing_lockfile' | 'invalid_lockfile';
+  schema: 'dexmond-mcp-lock/v1';
+  lockPath: string;
+  configFilesScanned: string[];
+  serverCount: number;
+  lockedServerCount: number;
+  staticOnlyToolsSkipped?: number;
+  drifts: McpLockDriftFinding[];
+  summary: string;
+}
+
+export const HOSTED_MCP_URL: string;
+export const PINNED_MCP_SERVER_SPEC: string;
+export const LOCKFILE_SCHEMA: 'dexmond-mcp-lock/v1';
+export const WORKSPACE_MCP_CONFIG_PATHS: readonly string[];
+
+export function analyzeMcpDocument(input: { filePath?: string; text?: string }): {
+  findings: DexmondFinding[];
+  hasConfig: boolean;
+  hasTools: boolean;
+};
+
+export function auditMcpToolsLocal(
+  tools: Array<Record<string, unknown>>,
+  text?: string,
+  context?: { serverName?: string }
+): DexmondFinding[];
+
+export function auditMcpConfigLocal(
+  configObj: Record<string, unknown>,
+  text?: string
+): DexmondFinding[];
+
+export function buildSecureMcpConfig(
+  client?: McpClientId,
+  mode?: McpTransportMode
+): SecureMcpConfigResult;
+
+export function mergeMcpConfigSafely(
+  workspaceRoot: string,
+  client?: McpClientId,
+  mode?: McpTransportMode,
+  options?: { serverName?: string }
+): MergeMcpConfigResult;
+
+export function buildWorkspaceMcpLock(
+  serversMap?: Record<string, Record<string, unknown>>,
+  toolsByServer?: Record<string, Array<Record<string, unknown>>>
+): Record<string, unknown>;
+
+export function verifyWorkspaceMcpLock(
+  workspaceRoot: string,
+  options?: { lockFile?: string; configPaths?: string[] }
+): VerifyWorkspaceMcpLockResult;
 
 export function buildQuickFixPatch(
   docText: string,

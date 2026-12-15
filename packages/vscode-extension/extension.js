@@ -26,12 +26,28 @@ const {
   getLineBounds,
   findSqlLine,
   findToolLine,
+  findJsonKeyLine,
   extractMcpTools,
+  extractMcpConfig,
+  auditMcpToolsLocal,
+  auditMcpConfigLocal,
+  analyzeMcpDocument,
   detectScanTargets,
   dexCall,
   scanDocumentText,
   runSelfDiagnostics,
 } = require('./lib/analyzers');
+const {
+  HOSTED_MCP_URL,
+  PINNED_MCP_SERVER_SPEC,
+  LOCKFILE_SCHEMA,
+  MCP_CLIENT_TARGETS,
+  WORKSPACE_MCP_CONFIG_PATHS,
+  buildWorkspaceMcpLock,
+  buildSecureMcpConfig,
+  mergeMcpConfigSafely,
+  verifyWorkspaceMcpLock,
+} = require('./lib/mcpSetup');
 
 function mapSeverity(severity, DiagnosticSeverity) {
   const s = String(severity || 'high').toLowerCase();
@@ -232,6 +248,149 @@ function createExtension(vscodeApi, options = {}) {
     return report;
   }
 
+  function resolveWorkspaceRoot(explicitRoot) {
+    if (explicitRoot && typeof explicitRoot === 'string') return explicitRoot;
+    const folders = vscodeApi.workspace?.workspaceFolders;
+    if (Array.isArray(folders) && folders.length > 0 && folders[0]?.uri?.fsPath) {
+      return folders[0].uri.fsPath;
+    }
+    return null;
+  }
+
+  async function initMcpConfig(opts = {}) {
+    const workspaceRoot = resolveWorkspaceRoot(opts.workspaceRoot);
+    if (!workspaceRoot) {
+      vscodeApi.window.showWarningMessage('Dexmond: Open a workspace folder before initializing MCP config.');
+      return null;
+    }
+
+    let client = opts.client;
+    if (!client) {
+      if (typeof vscodeApi.window.showQuickPick !== 'function') {
+        client = 'vscode';
+      } else {
+        const pickedClient = await vscodeApi.window.showQuickPick(
+          [
+            { label: '.vscode/mcp.json', description: 'VS Code (servers)', client: 'vscode' },
+            { label: '.cursor/mcp.json', description: 'Cursor (mcpServers)', client: 'cursor' },
+            { label: '.mcp.json', description: 'Claude Code (mcpServers)', client: 'claude' },
+            { label: '.windsurf/mcp.json', description: 'Windsurf (mcpServers)', client: 'windsurf' },
+          ],
+          { placeHolder: 'Select MCP client config file to initialize (100/100 Grade A, zero secrets)' }
+        );
+        if (!pickedClient) return null;
+        client = pickedClient.client;
+      }
+    }
+
+    let mode = opts.mode;
+    if (!mode) {
+      if (typeof vscodeApi.window.showQuickPick !== 'function') {
+        mode = 'hosted';
+      } else {
+        const pickedMode = await vscodeApi.window.showQuickPick(
+          [
+            {
+              label: `Hosted (${HOSTED_MCP_URL})`,
+              description: 'Streamable HTTP via HTTPS + Bearer ${DEXMOND_API_KEY}',
+              mode: 'hosted',
+            },
+            {
+              label: `Local stdio (${PINNED_MCP_SERVER_SPEC})`,
+              description: 'Pinned semver npx subprocess + DEXMOND_API_KEY env placeholder',
+              mode: 'stdio',
+            },
+          ],
+          { placeHolder: 'Select Dexmond MCP transport mode' }
+        );
+        if (!pickedMode) return null;
+        mode = pickedMode.mode;
+      }
+    }
+
+    try {
+      const result = mergeMcpConfigSafely(workspaceRoot, client, mode);
+      logTrace('mcp.init_config', {
+        client: result.client,
+        mode: result.mode,
+        relPath: result.relPath,
+        existed: result.existed,
+        preservedServers: result.preservedServers,
+      });
+
+      if (
+        typeof vscodeApi.workspace.openTextDocument === 'function'
+        && typeof vscodeApi.window.showTextDocument === 'function'
+      ) {
+        try {
+          const uri = typeof vscodeApi.Uri?.file === 'function'
+            ? vscodeApi.Uri.file(result.filePath)
+            : { fsPath: result.filePath, toString: () => result.filePath };
+          const doc = await vscodeApi.workspace.openTextDocument(uri);
+          if (doc) await vscodeApi.window.showTextDocument(doc, { preview: false });
+        } catch (_) {
+          // Non-fatal in minimal test environments
+        }
+      }
+
+      const preservedNote = result.preservedServers.length > 0
+        ? `, preserved ${result.preservedServers.length} existing server(s)`
+        : '';
+      vscodeApi.window.showInformationMessage(
+        `Dexmond: Initialized Grade-A MCP config at ${result.relPath} (${result.mode}, \${DEXMOND_API_KEY}${preservedNote}).`
+      );
+      return result;
+    } catch (err) {
+      logTrace('mcp.init_config.error', { client, mode, error: err.message });
+      vscodeApi.window.showErrorMessage(`Dexmond MCP Init failed: ${err.message}`);
+      throw err;
+    }
+  }
+
+  async function verifyMcpLock(opts = {}) {
+    const workspaceRoot = resolveWorkspaceRoot(opts.workspaceRoot);
+    if (!workspaceRoot) {
+      vscodeApi.window.showWarningMessage('Dexmond: Open a workspace folder to verify mcp-lock.json integrity.');
+      return null;
+    }
+
+    const result = verifyWorkspaceMcpLock(workspaceRoot, opts);
+    logTrace('mcp.verify_lock', {
+      status: result.status,
+      ok: result.ok,
+      serverCount: result.serverCount,
+      lockedServerCount: result.lockedServerCount,
+      configFilesScanned: result.configFilesScanned,
+      driftCount: result.drifts.length,
+    });
+
+    if (outputChannel && typeof outputChannel.appendLine === 'function') {
+      outputChannel.appendLine(`[MCP Lock Check] ${result.summary}`);
+      for (const d of result.drifts) {
+        outputChannel.appendLine(
+          `  - [${String(d.severity || 'high').toUpperCase()}] ${d.ruleId}${d.server ? ` (${d.server})` : ''}: ${d.message}`
+        );
+      }
+      if (!result.ok && typeof outputChannel.show === 'function') {
+        outputChannel.show(true);
+      }
+    }
+
+    if (result.status === 'pass') {
+      vscodeApi.window.showInformationMessage(`Dexmond MCP Lock: ${result.summary}`);
+    } else if (result.status === 'missing_lockfile') {
+      vscodeApi.window.showWarningMessage(`Dexmond MCP Lock: ${result.summary}`);
+    } else if (result.status === 'invalid_lockfile') {
+      vscodeApi.window.showErrorMessage(`Dexmond MCP Lock: ${result.summary}`);
+    } else {
+      vscodeApi.window.showWarningMessage(
+        `Dexmond MCP Lock: ${result.summary} See "Dexmond Security Gate" output channel.`
+      );
+    }
+
+    return result;
+  }
+
   function activate(context) {
     diagnostics = vscodeApi.languages.createDiagnosticCollection('dexmond');
     if (typeof vscodeApi.window.createOutputChannel === 'function') {
@@ -273,6 +432,14 @@ function createExtension(vscodeApi, options = {}) {
     const showCapabilitiesCmd = vscodeApi.commands.registerCommand('dexmond.showCapabilities', async () => {
       await openJsonDocument(CAPABILITIES);
       return CAPABILITIES;
+    });
+
+    const initMcpConfigCmd = vscodeApi.commands.registerCommand('dexmond.initMcpConfig', async (opts) => {
+      return initMcpConfig(opts || {});
+    });
+
+    const verifyMcpLockCmd = vscodeApi.commands.registerCommand('dexmond.verifyMcpLock', async (opts) => {
+      return verifyMcpLock(opts || {});
     });
 
     const onSaveListener = vscodeApi.workspace.onDidSaveTextDocument(async (doc) => {
@@ -338,6 +505,8 @@ function createExtension(vscodeApi, options = {}) {
       exportSarifCmd,
       selfDiagnoseCmd,
       showCapabilitiesCmd,
+      initMcpConfigCmd,
+      verifyMcpLockCmd,
       onSaveListener
     );
 
@@ -350,6 +519,8 @@ function createExtension(vscodeApi, options = {}) {
       scanWorkspace,
       exportSarif,
       selfDiagnose,
+      initMcpConfig,
+      verifyMcpLock,
     };
   }
 
@@ -399,7 +570,21 @@ module.exports = {
   getLineBounds,
   findSqlLine,
   findToolLine,
+  findJsonKeyLine,
   extractMcpTools,
+  extractMcpConfig,
+  auditMcpToolsLocal,
+  auditMcpConfigLocal,
+  analyzeMcpDocument,
+  HOSTED_MCP_URL,
+  PINNED_MCP_SERVER_SPEC,
+  LOCKFILE_SCHEMA,
+  MCP_CLIENT_TARGETS,
+  WORKSPACE_MCP_CONFIG_PATHS,
+  buildWorkspaceMcpLock,
+  buildSecureMcpConfig,
+  mergeMcpConfigSafely,
+  verifyWorkspaceMcpLock,
   buildRlsQuickFixPatch,
   buildCloudCutQuickFixPatch,
   buildQuickFixPatch,

@@ -8,7 +8,7 @@ Zero runtime dependencies · Offline deterministic CloudCut IaC engine · Concur
 
 ---
 
-## Five Security Engines, One Zero-Dependency Gate
+## Six Security Engines, One Zero-Dependency Gate
 
 1. **CloudCut IaC Attack-Path Gate (Local & Offline):**
    - Compiles AWS, Azure, and GCP Terraform (`.tf`) and Kubernetes (`.yaml`/`.yml`) manifests into an attack graph locally with zero network calls.
@@ -20,7 +20,12 @@ Zero runtime dependencies · Offline deterministic CloudCut IaC engine · Concur
    - Press `Ctrl+.` / `Cmd+.` to insert the exact `ALTER TABLE ... ENABLE/FORCE ROW LEVEL SECURITY` + authenticated owner policy patch.
 3. **62-Detector Secret & DLP Scanner:** Catches leaked AWS keys, Stripe keys, OpenAI/Anthropic tokens, private keys, JWTs, and EU IBANs/PII before `git push`.
 4. **17-CWE Static Code Security Review:** Highlights SSRF, SQLi, Path Traversal, `eval`/`exec`, `shell=True`, Pickle/YAML deserialization, and JWT bypasses in JS/TS/Python/PHP.
-5. **MCP `2025-06-18` Tool-Poisoning Auditor:** Detects MCP `tools/list` JSON manifests and flags hidden prompt-injection instructions, BiDi Unicode smuggling, and missing tool annotations.
+5. **MCP `2025-06-18` Tool-Poisoning & Local Config Auditor (`dexmond-mcp-audit` v1.2.0 Parity):**
+   - Runs **100% locally & offline** on `.vscode/mcp.json`, `.cursor/mcp.json`, `.mcp.json`, `.windsurf/mcp.json`, and MCP `tools/list` JSON manifests (plus remote `shield.mcp_audit` tool-poisoning checks).
+   - Catches `MCP_CREDENTIAL_ARG_SMUGGLING` (`CWE-522`, walking `properties`, `items`, `anyOf`/`oneOf`/`allOf`, `$defs`/`definitions`, `additionalProperties` with a safe benign allowlist), `MCP_STANDING_APPROVAL_HEADER` / `MCP_STANDING_APPROVAL_ENV` (`CWE-863`), `MCP_WILDCARD_AUTO_APPROVE` / `MCP_DESTRUCTIVE_AUTO_APPROVE` (`CWE-284`), plaintext secrets (including Google Cloud `AQ.*` and xAI `xai-*` keys), BiDi Unicode smuggling, shell wrappers, unpinned `npx`/`uvx` packages, and missing `2025-06-18` tool annotations.
+6. **1-Click Grade-A MCP Setup & `mcp-lock.json` Rug-Pull Verifier:**
+   - **`Dexmond: Initialize Secure MCP Config (100/100 Grade A)`** generates a zero-secret `${DEXMOND_API_KEY}` config for VS Code, Cursor, Claude Code, or Windsurf (Hosted `https://api.dexmond.com/mcp` or pinned local stdio `@dexmond/mcp-server@2.8.0`), merges cleanly without overwriting existing servers, and refuses symlinks (`lstatSync` + `O_NOFOLLOW`).
+   - **`Dexmond: Verify mcp-lock.json Integrity (Rug-Pull Check)`** deterministically verifies SHA-256 fingerprints across workspace MCP configs against `mcp-lock.json` (`dexmond-mcp-lock/v1`) without executing any untrusted commands.
 
 ---
 
@@ -28,7 +33,7 @@ Zero runtime dependencies · Offline deterministic CloudCut IaC engine · Concur
 
 Designed for both human developers and autonomous IDE agents:
 
-- **Typed Extension API (`vscode.extensions.getExtension('dexmond-technologies.dexmond-security').exports`):** Exposes versioned `apiVersion`, `getCapabilities()`, `scanDocument()`, `scanWorkspace()`, `exportSarif()`, and `selfDiagnose()`.
+- **Typed Extension API (`vscode.extensions.getExtension('dexmond-technologies.dexmond-security').exports`):** Exposes versioned `apiVersion`, `getCapabilities()`, `scanDocument()`, `scanWorkspace()`, `exportSarif()`, `selfDiagnose()`, `initMcpConfig()`, and `verifyMcpLock()`.
 - **SARIF 2.1.0 Export:** Run **`Dexmond: Export SARIF 2.1.0 Report`** for deterministic, schema-validated findings compatible with GitHub Code Scanning and CI pipelines.
 - **Self-Diagnostics & Structured Traceability:** Run **`Dexmond: Self-Diagnose`** to verify runtime, URL security policy, local CloudCut BFS engine, and API reachability. Every scan logs a structured JSON trace (`traceId`, per-engine latency & status) to the `Dexmond Security Gate` Output channel.
 - **Pairs with `@dexmond/mcp-server` & `dexmond-mcp-audit`:** Same rule taxonomy across IDE, CLI, MCP, and GitHub Actions.
@@ -53,6 +58,8 @@ Designed for both human developers and autonomous IDE agents:
 | `Dexmond: Export SARIF 2.1.0 Report` | Opens a deterministic SARIF 2.1.0 report for the latest scan findings |
 | `Dexmond: Self-Diagnose` | Verifies runtime, HTTPS boundary, local CloudCut solver, and API connectivity |
 | `Dexmond: Show AI/Agent Capabilities (JSON)` | Opens the machine-readable capability & security-boundary manifest |
+| `Dexmond: Initialize Secure MCP Config (100/100 Grade A)` | Interactive QuickPick wizard to safely create/merge a zero-secret `${DEXMOND_API_KEY}` MCP config (symlink-safe) |
+| `Dexmond: Verify mcp-lock.json Integrity (Rug-Pull Check)` | Deterministically verifies workspace MCP configs against `mcp-lock.json` SHA-256 fingerprints (no command execution) |
 
 | Setting | Default | Description |
 |---|---|---|
