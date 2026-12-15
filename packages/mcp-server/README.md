@@ -12,7 +12,7 @@
 
 **The models provide the intelligence. Dexmond provides the operational environments.**
 
-Official zero-dependency Model Context Protocol server (`v2.7.1`, protocol `2025-06-18` / `2025-03-26` / `2024-11-05`) by **Dexmond Technologies Ltd (Ireland, CRO 821095)**. Exposes **34 annotated tools**, **4 built-in slash prompts**, and **3 MCP resources** covering EU-hosted DLP/PII redaction, OWASP LLM01 Prompt Guard, MCP tool-poisoning audit (`dexmond_mcp_audit`), 17-CWE static & AI code security review, PostgreSQL/Supabase SQL & RLS auditing, static malware & APK inspection, EU GDPR & AI Act screening, Sentinel zero-trust firewall compilation, CypherNight cryptography & archive forensics, AUTODRONE mission safety, and SSRF-hardened loopback bridges for local Sentinel 2.0 and Android ProLab agents.
+Official zero-dependency Model Context Protocol server (`v2.8.0`, protocol `2025-06-18` / `2025-03-26` / `2024-11-05`) by **Dexmond Technologies Ltd (Ireland, CRO 821095)**. Exposes **71 annotated tools** (all **44 live `api.dexmond.com/mcp` Unified API tools** including SpaceXSI `I-11..I-20`, OpenAI `I-21..I-26`, Anthropic Claude `I-27..I-28`, Google Gemini `I-29..I-30`, Sentinel, MIE, AUTODRONE & ATLAS, plus 27 legacy commerce & loopback edge bridge tools), **4 built-in slash prompts**, and **3 MCP resources** covering EU-hosted DLP/PII redaction, OWASP LLM01 Prompt Guard, MCP tool-poisoning audit (`dexmond_mcp_audit`), 17-CWE static & AI code security review, PostgreSQL/Supabase SQL & RLS auditing, static malware & APK inspection, EU GDPR & AI Act screening, Sentinel zero-trust firewall compilation, CypherNight cryptography & archive forensics, AUTODRONE mission safety, and SSRF-hardened loopback bridges for local Sentinel 2.0 and Android ProLab agents.
 
 ---
 
@@ -20,7 +20,7 @@ Official zero-dependency Model Context Protocol server (`v2.7.1`, protocol `2025
 
 | Mode | Package / Endpoint | Transport | Status |
 |---|---|---|---|
-| **Local npm package (Recommended)** | `npx -y @dexmond/mcp-server` (`v2.7.1`) | `stdio` (JSON-RPC 2.0) | **Live** — Zero runtime dependencies, Node.js `>=18`, connects directly to EU Commercial Gateway (`https://dexmond.com/api/v1/commerce.php`) and public module discovery (`https://dexmond.com/api/v1/modules.php`) |
+| **Local npm package (Recommended)** | `npx -y @dexmond/mcp-server` (`v2.8.0`) | `stdio` (JSON-RPC 2.0) | **Live** — Zero runtime dependencies, Node.js `>=18`, connects directly to EU Commercial Gateway (`https://dexmond.com/api/v1/commerce.php`) and Unified API (`https://api.dexmond.com`) |
 | **Container / OCI image (GHCR)** | `ghcr.io/dexmond-technologies/dexmond-mcp-server:latest` | `stdio` (Docker / OCI) | **Live** — Multi-arch `linux/amd64` + `linux/arm64`, non-root `node:22-alpine` |
 | **Official MCP Registry** | `com.dexmond/dexmond-mcp` | Registry metadata | **Published** — Verified via `dexmond.com` domain auth |
 | **Remote Streamable HTTP** | `https://api.dexmond.com/v1/mcp` | Streamable HTTP | **Unified API v1.4 gateway** — Optional remote transport & Unified API tools (`dexmond_unified_tools_discover`, AUTODRONE/DPI/SBOM/LOD/StealthDrive/Attack-Path); availability follows Unified API gateway maintenance windows. Use local `stdio` (`npx` or Docker) for all core EU Commercial API and local bridge tools. |

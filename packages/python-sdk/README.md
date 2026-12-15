@@ -109,5 +109,64 @@ img = unified.spacexsi_image(
 )
 ```
 
+## First-Class BYOK Anthropic Claude (`I-27..I-28`) & Google Gemini (`I-29..I-30`) (`v3.9.0`)
+
+```python
+import os
+from dexmond.unified import DexmondUnifiedClient
+
+unified = DexmondUnifiedClient(api_key=os.environ["DEXMOND_API_KEY"])
+
+# 1. Anthropic Claude Messages & Token Counter (BYOK-only via X-Anthropic-Key header; omitted on dry_run)
+claude_models = unified.anthropic_models()
+claude_msg = unified.anthropic_messages(
+    {
+        "model": "claude-sonnet-4-6",
+        "max_tokens": 512,
+        "messages": [{"role": "user", "content": "Summarize GDPR Art. 49 safeguards in 2 bullets."}],
+        "transfer_consent": ["anthropic"],
+    },
+    anthropic_key=os.environ["ANTHROPIC_API_KEY"],
+    sign_receipt=True,
+)
+
+for ev in unified.anthropic_messages_stream(
+    {"model": "claude-sonnet-4-6", "max_tokens": 256, "prompt": "Stream 3 controls", "transfer_consent": ["anthropic"]},
+    anthropic_key=os.environ["ANTHROPIC_API_KEY"],
+):
+    if isinstance(ev.get("delta"), dict) and ev["delta"].get("text"):
+        print(ev["delta"]["text"], end="", flush=True)
+
+token_count = unified.anthropic_count_tokens(
+    {"model": "claude-sonnet-4-6", "prompt": "Count my tokens", "transfer_consent": ["anthropic"]},
+    anthropic_key=os.environ["ANTHROPIC_API_KEY"],
+)
+
+# 2. Google Gemini GenerateContent & Embeddings (BYOK-only via X-Gemini-Key header; never in URL or body)
+gemini_models = unified.gemini_models()
+gemini_out = unified.gemini_generate(
+    {
+        "model": "gemini-2.5-flash",
+        "prompt": "Classify EU AI Act risk tiers in JSON.",
+        "transfer_consent": ["gemini"],
+    },
+    gemini_key=os.environ["GEMINI_API_KEY"],
+    sign_receipt=True,
+)
+
+for chunk in unified.gemini_generate_stream(
+    {"model": "gemini-2.5-flash", "prompt": "Stream a short checklist", "transfer_consent": ["gemini"]},
+    gemini_key=os.environ["GEMINI_API_KEY"],
+):
+    parts = chunk.get("candidates", [{}])[0].get("content", {}).get("parts", [{}])
+    if parts and parts[0].get("text"):
+        print(parts[0]["text"], end="", flush=True)
+
+vectors = unified.gemini_embeddings(
+    {"model": "gemini-embedding-001", "texts": ["zero-trust", "post-quantum"], "transfer_consent": ["gemini"]},
+    gemini_key=os.environ["GEMINI_API_KEY"],
+)
+```
+
 ## License
 MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)

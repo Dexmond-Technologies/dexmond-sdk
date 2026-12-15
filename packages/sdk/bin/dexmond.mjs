@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond CLI v3.5.2 — Zero-Dependency Wrangler-Grade Terminal Interface
+ * Official Dexmond CLI v3.9.0 — Zero-Dependency Wrangler-Grade Terminal Interface
  * Access Dexmond Commercial API, Unified API v1.4, Module Discovery & Local Loopback Bridge Diagnostics.
  *
  * Config priority: DEXMOND_API_KEY env -> ~/.dexmond/config.json (chmod 0600, created via `dexmond init`)
@@ -171,7 +171,7 @@ async function runDoctor(client) {
   const failed = checks.filter((c) => c.status === 'fail').length;
   return {
     ok: failed === 0,
-    cli_version: '3.5.2',
+    cli_version: '3.9.0',
     passed: checks.filter((c) => c.status === 'pass').length,
     warnings: checks.filter((c) => c.status === 'warn').length,
     failed,
@@ -186,7 +186,7 @@ async function runMcpCheck(targetUrl, apiKey) {
     .replace(/\/v1\/mcp$|\/mcp$/, '');
   const u = new DexmondUnifiedClient({ baseUrl: rawBase, apiKey });
   const t0 = Date.now();
-  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.8.0' });
+  const init = await u.mcpInitialize({ name: 'dexmond-cli', version: '3.9.0' });
   const tools = await u.mcpListTools();
   const secretArgRe = /^(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token|private[_-]?key)$/i;
   const missingAnnotations = [];
@@ -224,7 +224,7 @@ async function runMcpCheck(targetUrl, apiKey) {
 
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
-    console.log(`Dexmond CLI v3.8.0 — Operational Infrastructure for AI Agents
+    console.log(`Dexmond CLI v3.9.0 — Operational Infrastructure for AI Agents
 Setup & Diagnostics:
   dexmond init --key dx_live_... [--base https://dexmond.com]
   dexmond doctor                   Verify Node runtime, API key, live modules & loopback bridges

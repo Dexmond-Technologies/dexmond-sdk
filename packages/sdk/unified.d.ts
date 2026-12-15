@@ -69,6 +69,36 @@ export interface OpenAiDataOptions extends OpenAiRequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
 }
 
+export interface AnthropicRequestOptions {
+  /** Customer BYOK Anthropic key sent strictly in the `X-Anthropic-Key` HTTP header (omitted on `dryRun`, never in URL or body). */
+  anthropicKey?: string;
+  /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`). */
+  confirmAction?: boolean;
+  /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
+  signReceipt?: boolean;
+  /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
+  dryRun?: boolean;
+  /** Idempotency key sent in `Idempotency-Key` header. */
+  idempotencyKey?: string;
+  /** Additional validated HTTP headers. */
+  extraHeaders?: Record<string, string>;
+}
+
+export interface GeminiRequestOptions {
+  /** Customer BYOK Google Gemini key sent strictly in the `X-Gemini-Key` HTTP header (omitted on `dryRun`, never in URL or body). */
+  geminiKey?: string;
+  /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`). */
+  confirmAction?: boolean;
+  /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
+  signReceipt?: boolean;
+  /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
+  dryRun?: boolean;
+  /** Idempotency key sent in `Idempotency-Key` header. */
+  idempotencyKey?: string;
+  /** Additional validated HTTP headers. */
+  extraHeaders?: Record<string, string>;
+}
+
 export interface SpaceXsiExecuteOptions extends UnifiedExecuteOptions {
   /** Customer BYOK SpaceXSI key sent strictly in the `X-XAI-Key` HTTP header (never in URL or body). */
   xaiKey?: string;
@@ -369,6 +399,28 @@ export class DexmondUnifiedClient {
   openaiEmbeddings(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
   openaiModerations(params: Record<string, unknown>, opts?: OpenAiRequestOptions): Promise<UnifiedExecuteResponse>;
   openaiData(resourcePath: string, opts?: OpenAiDataOptions): Promise<UnifiedExecuteResponse>;
+
+  // First-Class BYOK-Only Anthropic Claude Provider (/v1/anthropic/*; I-27..I-28)
+  anthropicCapabilities(): Promise<Record<string, unknown>>;
+  anthropicModels(): Promise<Record<string, unknown>>;
+  anthropicHealth(): Promise<Record<string, unknown>>;
+  anthropicMessages(params: Record<string, unknown>, opts?: AnthropicRequestOptions): Promise<UnifiedExecuteResponse>;
+  anthropicMessagesStream(
+    params: Record<string, unknown>,
+    opts?: AnthropicRequestOptions
+  ): AsyncGenerator<Record<string, unknown>, void, unknown>;
+  anthropicCountTokens(params: Record<string, unknown>, opts?: AnthropicRequestOptions): Promise<UnifiedExecuteResponse>;
+
+  // First-Class BYOK-Only Google Gemini Provider (/v1/gemini/*; I-29..I-30)
+  geminiCapabilities(): Promise<Record<string, unknown>>;
+  geminiModels(): Promise<Record<string, unknown>>;
+  geminiHealth(): Promise<Record<string, unknown>>;
+  geminiGenerate(params: Record<string, unknown>, opts?: GeminiRequestOptions): Promise<UnifiedExecuteResponse>;
+  geminiGenerateStream(
+    params: Record<string, unknown>,
+    opts?: GeminiRequestOptions
+  ): AsyncGenerator<Record<string, unknown>, void, unknown>;
+  geminiEmbeddings(params: Record<string, unknown>, opts?: GeminiRequestOptions): Promise<UnifiedExecuteResponse>;
 
   mcpRequest(
     method: string,

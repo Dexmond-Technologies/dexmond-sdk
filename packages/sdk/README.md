@@ -105,5 +105,61 @@ const img = await unified.spacexsiImage(
 );
 ```
 
+## First-Class BYOK Anthropic Claude (`I-27..I-28`) & Google Gemini (`I-29..I-30`) (`v3.9.0`)
+
+```js
+import { DexmondUnifiedClient } from '@dexmond/sdk/unified';
+
+const unified = new DexmondUnifiedClient({ apiKey: process.env.DEXMOND_API_KEY });
+
+// 1. Anthropic Claude Messages & Token Counter (BYOK-only via X-Anthropic-Key header; omitted on dryRun)
+const claudeModels = await unified.anthropicModels();
+const claudeMsg = await unified.anthropicMessages(
+  {
+    model: 'claude-sonnet-4-6',
+    max_tokens: 512,
+    messages: [{ role: 'user', content: 'Summarize GDPR Art. 49 safeguards in 2 bullets.' }],
+    transfer_consent: ['anthropic'],
+  },
+  { anthropicKey: process.env.ANTHROPIC_API_KEY, signReceipt: true }
+);
+
+for await (const ev of unified.anthropicMessagesStream(
+  { model: 'claude-sonnet-4-6', max_tokens: 256, prompt: 'Stream 3 controls', transfer_consent: ['anthropic'] },
+  { anthropicKey: process.env.ANTHROPIC_API_KEY }
+)) {
+  if (ev.delta?.text) process.stdout.write(ev.delta.text);
+}
+
+const tokenCount = await unified.anthropicCountTokens(
+  { model: 'claude-sonnet-4-6', prompt: 'Count my tokens', transfer_consent: ['anthropic'] },
+  { anthropicKey: process.env.ANTHROPIC_API_KEY }
+);
+
+// 2. Google Gemini GenerateContent & Embeddings (BYOK-only via X-Gemini-Key header; never in URL or body)
+const geminiModels = await unified.geminiModels();
+const geminiOut = await unified.geminiGenerate(
+  {
+    model: 'gemini-2.5-flash',
+    prompt: 'Classify EU AI Act risk tiers in JSON.',
+    transfer_consent: ['gemini'],
+  },
+  { geminiKey: process.env.GEMINI_API_KEY, signReceipt: true }
+);
+
+for await (const chunk of unified.geminiGenerateStream(
+  { model: 'gemini-2.5-flash', prompt: 'Stream a short checklist', transfer_consent: ['gemini'] },
+  { geminiKey: process.env.GEMINI_API_KEY }
+)) {
+  const txt = chunk.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (txt) process.stdout.write(txt);
+}
+
+const vectors = await unified.geminiEmbeddings(
+  { model: 'gemini-embedding-001', texts: ['zero-trust', 'post-quantum'], transfer_consent: ['gemini'] },
+  { geminiKey: process.env.GEMINI_API_KEY }
+);
+```
+
 ## License
 MIT © Dexmond Technologies Ltd (Ireland, CRO 821095)

@@ -1,11 +1,11 @@
 FROM node:22-alpine
 
 LABEL org.opencontainers.image.title="Dexmond MCP Server" \
-      org.opencontainers.image.description="Official zero-dependency Dexmond Technologies MCP Server (34 annotated EU-hosted security, compliance, malware, AUTODRONE safety & loopback edge bridge tools)" \
+      org.opencontainers.image.description="Official zero-dependency Dexmond Technologies MCP Server (71 annotated tools: all 44 live Unified API tools + loopback edge bridges)" \
       org.opencontainers.image.url="https://dexmond.com/integrations.html" \
       org.opencontainers.image.source="https://github.com/Dexmond-Technologies/dexmond-sdk" \
       org.opencontainers.image.vendor="Dexmond Technologies Ltd" \
-      org.opencontainers.image.version="2.7.1" \
+      org.opencontainers.image.version="2.8.0" \
       org.opencontainers.image.licenses="MIT" \
       io.modelcontextprotocol.server.name="com.dexmond/dexmond-mcp"
 

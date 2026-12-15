@@ -96,7 +96,7 @@ try {
 
   // 1. Version bump check on mcpInitialize default clientInfo
   const initRes = await pubClient.mcpInitialize();
-  assert.equal(initRes.echoClientInfo.version, '3.8.0');
+  assert.equal(initRes.echoClientInfo.version, '3.9.0');
 
   // 2. Public OpenAI discovery & health endpoints (work without API key)
   const caps = await pubClient.openaiCapabilities();
@@ -367,7 +367,7 @@ try {
   assert.equal(received.at(-1).headers['x-dexmond-confirm-action'], 'true');
   assertNoSecretInBodyOrUrl(received.at(-1), SYNTHETIC_XAI_KEY);
 
-  console.log('JS UNIFIED OPENAI & SPACEXSI v3.8.0 TESTS PASS: 19 OpenAI methods + 10 SpaceXSI BYOK services + SSE streaming + path-traversal & secret-leak guards verified');
+  console.log('JS UNIFIED OPENAI & SPACEXSI v3.9.0 TESTS PASS: 19 OpenAI methods + 10 SpaceXSI BYOK services + SSE streaming + path-traversal & secret-leak guards verified');
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

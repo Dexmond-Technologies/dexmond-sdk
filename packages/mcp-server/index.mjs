@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.7.1 (Zero-Dependency stdio JSON-RPC 2.0)
- * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite + Local Loopback Edge Bridges
- * (34 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
+ * Official Dexmond Technologies MCP Server v2.8.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 44 live api.dexmond.com/mcp tools)
+ * + Legacy Aliases & Local Loopback Edge Bridges (71 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
  * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
@@ -13,6 +13,10 @@
  *   PROLAB_BRIDGE_TOKEN      (required for authenticated Android ProLab Local Agent Bridge calls)
  *   SENTINEL_BRIDGE_URL      (optional loopback-only: defaults to http://127.0.0.1:18766)
  *   SENTINEL_BRIDGE_TOKEN    (required for authenticated Sentinel 2.0 Edge Agent Bridge calls)
+ *   OPENAI_API_KEY           (optional BYOK key forwarded via X-OpenAI-Key header; never pass in tool args)
+ *   ANTHROPIC_API_KEY        (optional BYOK key forwarded via X-Anthropic-Key header; never pass in tool args)
+ *   GEMINI_API_KEY           (optional BYOK key forwarded via X-Gemini-Key header; never pass in tool args)
+ *   XAI_API_KEY              (optional BYOK key forwarded via X-XAI-Key header; never pass in tool args)
  */
 
 import readline from 'node:readline';
@@ -275,7 +279,7 @@ const TOOLS = [
     operation: 'tools_discover',
     unifiedToolsDiscovery: true,
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-    description: 'Discover model-agnostic Dexmond Unified API v1.4 tool schemas across all 21 commercial services in OpenAI, Claude, Gemini, or MCP format (GET /v1/tools, free, no API key required).',
+    description: 'Discover model-agnostic Dexmond Unified API v1.4 tool schemas across all 43 commercial services in OpenAI, Claude, Gemini, or MCP format (GET /v1/tools, free, no API key required).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -373,6 +377,2157 @@ const TOOLS = [
         budget: { type: 'number', description: 'Optional maximum remediation cost budget' },
       },
     },
+  },
+
+  // --- UNIFIED API v1.4 CANONICAL CATALOG SYNC (ALL 44 LIVE api.dexmond.com/mcp TOOLS) ---
+  {
+    "name": "dexmond_pq_crypto",
+    "service": "unified",
+    "operation": "pq_crypto",
+    "unifiedServiceId": "B-02",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-02 | 2 cr | min_plan=starter] Post-Quantum & Classic Cryptography Utility (CypherNight): Native Node 24 OpenSSL FIPS-203/204 cryptography: hybrid X25519+ML-KEM-768+AES-256-GCM encryption, Ed25519+ML-DSA-65 hybrid & standalone sign/verify, SHA-256/SHA-512/BLAKE2b512 digests, and bounded deterministic canonical JSON hashing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "keygen_kem",
+            "keygen_sign",
+            "encrypt_hybrid",
+            "decrypt_hybrid",
+            "sign_hybrid",
+            "verify_hybrid",
+            "sign_mldsa65",
+            "verify_mldsa65",
+            "sign_ed25519",
+            "verify_ed25519",
+            "digest",
+            "canonical_hash"
+          ]
+        }
+      },
+      "required": [
+        "operation"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_archive_policy",
+    "service": "unified",
+    "operation": "archive_policy",
+    "unifiedServiceId": "B-03",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-03 | 1 cr | min_plan=starter] Archive Safety & Zip-Bomb Policy Inspector (CypherNight): In-memory ZIP Central Directory and 7z listing inspector detecting zip-bombs (>100:1 / >512 MiB), path traversal, symlinks, and encrypted entries with zero disk extraction.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "archive_b64": {
+          "type": "string"
+        },
+        "listing_text": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_stealth_vault",
+    "service": "unified",
+    "operation": "stealth_vault",
+    "unifiedServiceId": "B-04",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "description": "[B-04 | 2 cr | min_plan=starter] Headless Encrypted Portable Vault Generator (StealthDrive): Creates and unlocks portable scrypt(N=32768)+AES-256-GCM SDV1 encrypted vault blobs with optional plausible-deniability decoy containers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "create",
+            "unlock"
+          ]
+        },
+        "passphrase": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation",
+        "passphrase"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_sentinel_dpi",
+    "service": "unified",
+    "operation": "sentinel_dpi",
+    "unifiedServiceId": "B-05",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-05 | 1 cr | min_plan=starter] Packet/Protocol DPI, IPS, WebFilter & Heuristic Flow Scorer (Sentinel): Stateless TLS/HTTP/HTTP2/QUIC/DNS/SSH/SMTP inspection, IPS signature matching, tracker/custom domain filtering, and deterministic 6-term heuristic flow anomaly scoring.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "packets_b64": {
+          "type": "string"
+        },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "flows": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "custom_blocklist": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_sql_gate",
+    "service": "unified",
+    "operation": "sql_gate",
+    "unifiedServiceId": "B-06",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-06 | 1 cr | min_plan=starter] SQL Safety Gate & Read-Only Query Validator: Deterministic SQL safety classifier enforcing strict read-only single-statement execution and blocking DML/DDL/stacked/file-access bypasses.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "sql": {
+          "type": "string",
+          "maxLength": 65536,
+          "pattern": "^\\s*(?:SELECT|WITH|EXPLAIN|SHOW|DESCRIBE)\\b[\\s\\S]{0,65500}$",
+          "description": "Read-only SQL statement text to inspect (validated statically; never executed against any database)."
+        },
+        "dialect": {
+          "type": "string",
+          "enum": [
+            "postgres",
+            "sqlite",
+            "mysql",
+            "mssql"
+          ]
+        },
+        "policy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sql"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_compliance_gate",
+    "service": "unified",
+    "operation": "compliance_gate",
+    "unifiedServiceId": "B-10",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-10 | 1 cr | min_plan=starter] Sovereign Content Compliance & EU ePrivacy Claim Gate: Validates outbound drafts against banned unverified engineering claims and blocks 49 EU/PECR consumer freemail domains with a SHA-256 audit manifest.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "custom_banned_terms": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_local_llm",
+    "service": "unified",
+    "operation": "local_llm",
+    "unifiedServiceId": "B-11",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-11 | 3 cr | min_plan=starter] Zero-Leak Local Cluster AI Inference (OpenAI-Compatible): OpenAI-compatible chat completion routed to Dexmond local inference cluster with automatic DataGuardian 11-class DLP pre-redaction, bounded per-tier token ceilings, and optional ML-DSA-65 proof receipt. Also exposed at POST /v1/chat/completions and GET /v1/models.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "dexmond-fast",
+            "dexmond-mini",
+            "dexmond-qwen-7b",
+            "dexmond-sec-8b",
+            "dexmond-glm-flash"
+          ]
+        },
+        "max_tokens": {
+          "type": "integer"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "dexmond_dlp": {
+          "type": "string"
+        },
+        "response_format": {
+          "type": "string"
+        },
+        "stop": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_android_apk_inspect",
+    "service": "unified",
+    "operation": "android_apk_inspect",
+    "unifiedServiceId": "B-13",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[B-13 | 5 cr | min_plan=starter] Android ProLab Static APK Security Inspector: Pure-memory static Android APK security audit (zero disk extraction): validates ZIP integrity/zip-slip/zip-bomb bounds, inventories DEX files and native ABIs, checks v1/v2+ signing, inspects AndroidManifest.xml dangerous permissions and debuggable/cleartext flags, and runs DataGuardian DLP secret scanning on embedded assets.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "apk_b64": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apk_b64"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_mie_scan",
+    "service": "unified",
+    "operation": "mie_scan",
+    "unifiedServiceId": "I-01",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[I-01 | 15 cr | min_plan=starter] Local MIE Daemon Malware Inspection (MIE Engine): Zero-trust local MIE daemon malware inspection over bounded inline content (<=5 MiB, utf8/base64, 0700 ephemeral sandbox, zero host paths) returning verdict, hashes, YARA/reputation findings, and optional ML-DSA-65 proof receipt.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "file_b64": {
+          "type": "string"
+        },
+        "content_b64": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "encoding": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_repo_audit",
+    "service": "unified",
+    "operation": "repo_audit",
+    "unifiedServiceId": "I-02",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[I-02 | 20 cr | min_plan=starter] Repo Secret & Lockfile Vulnerability Audit (Sentinel Audit): Scans bounded repo bundles (<=200 files, <=5 MiB) for leaked secrets (fingerprint-only, never echoes secrets), extracts SBOMs, and flags vulnerable/unpinned dependencies.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_xmod_synthesize",
+    "service": "unified",
+    "operation": "xmod_synthesize",
+    "unifiedServiceId": "I-03",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "[I-03 | 15 cr | min_plan=starter] Multi-Model Verified Synthesis (XMOD Synthesize): Simultaneous 2-to-6 frontier model synthesis with agreement scoring and optional JSON Schema enforcement (BYOK).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "providers": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "object"
+        },
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_lod_compile",
+    "service": "unified",
+    "operation": "lod_compile",
+    "unifiedServiceId": "I-04",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[I-04 | 15 cr | min_plan=pro] Bounded Codebase Graph & LOD Context Compiler (DEX-IDE): Read-only in-memory symbol extraction, cross-file import graph (<=250 nodes), and token-budgeted Level-of-Detail (LOD 0/1/2) context compilation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "focal_paths": {
+          "type": "string"
+        },
+        "token_budget": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_media_render",
+    "service": "unified",
+    "operation": "media_render",
+    "unifiedServiceId": "I-09",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[I-09 | 25 cr | min_plan=pro] Dexmond Media Studio — Deterministic Storyboard, Caption & BYOK Video Render Pipeline: Clean-room commercial video generation pipeline (zero internal agent coupling): deterministic storyboard validation & DLP pre-scan, SRT/WebVTT captioning, HyperFrames HTML composition, shell-free FFmpeg argv plan, optional Plane 2 render dispatch, and BYOK generative video clip submission (X-Upstream-Api-Key).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "compile_storyboard",
+            "dispatch_render",
+            "generate_clip"
+          ]
+        },
+        "scenes": {
+          "type": "string"
+        },
+        "aspect_ratio": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "fps": {
+          "type": "string"
+        },
+        "captions": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "image_url": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_spacexsi_text",
+    "service": "unified",
+    "operation": "spacexsi_text",
+    "unifiedServiceId": "I-11",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-11 | 10 cr | min_plan=pro] SpaceXSI Text and Tools (BYOK Responses): One bring-your-own-key call to the SpaceX Super Intelligence Responses API (grok-4.7 by default). Web search runs on SpaceXSI servers. Function calls are returned and not executed. store is always false. Requires transfer_consent including grok. The SpaceXSI token bill is on the customer key.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "system": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "grok-4.7",
+            "grok-4.6",
+            "grok-4.5",
+            "grok-4.3",
+            "grok-4.20-multi-agent-0309",
+            "grok-4.20-0309-reasoning",
+            "grok-4.20-0309-non-reasoning"
+          ]
+        },
+        "web_search": {
+          "description": "true, or {allowed_domains|excluded_domains, user_location, enable_image_understanding, enable_image_search}. Unknown keys are rejected."
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "tool_choice": {
+          "type": "string"
+        },
+        "parallel_tool_calls": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_x_search",
+    "service": "unified",
+    "operation": "spacexsi_x_search",
+    "unifiedServiceId": "I-12",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-12 | 10 cr | min_plan=pro] SpaceXSI X Search (BYOK): One BYOK Responses call with the x_search tool. Handles, date range, and image or video understanding are allowlisted. Posts and profiles are fetched on SpaceXSI and billed on the customer key. store is always false.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "system": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "x_search": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "reasoning": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "max_turns": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_image",
+    "service": "unified",
+    "operation": "spacexsi_image",
+    "unifiedServiceId": "I-13",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-13 | 8 cr | min_plan=pro] SpaceXSI Image Generation and Edit (BYOK): Direct Imagine image API. Default model grok-imagine-image-2.0. Generate or edit one https image. deferred returns a request_id; operation status reads it and does not claim done until SpaceXSI does. The per-image bill is on the customer key.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "generate",
+            "edit",
+            "status"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "grok-imagine-image-2.0",
+            "grok-imagine-image"
+          ]
+        },
+        "n": {
+          "type": "integer"
+        },
+        "aspect_ratio": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "response_format": {
+          "type": "string"
+        },
+        "deferred": {
+          "type": "boolean"
+        },
+        "image": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "upstream_request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_video",
+    "service": "unified",
+    "operation": "spacexsi_video",
+    "unifiedServiceId": "I-14",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-14 | 12 cr | min_plan=pro] SpaceXSI Video Generation (BYOK): Direct Imagine video API. start, edit, and extend return an upstream request_id with completed false. operation status is the only call that can return a video URL, and only when SpaceXSI status is done. Default start model is grok-imagine-video-1.5. I-09 generate_clip is unchanged.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "start",
+            "status",
+            "edit",
+            "extend"
+          ]
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "grok-imagine-video-1.5",
+            "grok-imagine-video-1.5-lite",
+            "grok-imagine-video"
+          ]
+        },
+        "duration": {
+          "type": "integer"
+        },
+        "aspect_ratio": {
+          "type": "string"
+        },
+        "resolution": {
+          "type": "string"
+        },
+        "image": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "reference_images": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "reference_audios": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "generate_audio": {
+          "type": "boolean"
+        },
+        "last_frame": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "keyframes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "video": {
+          "type": "string"
+        },
+        "upstream_request_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_stt",
+    "service": "unified",
+    "operation": "spacexsi_stt",
+    "unifiedServiceId": "I-15",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-15 | 6 cr | min_plan=pro] SpaceXSI Speech to Text (BYOK): Batch POST /v1/stt. Send a public https audio URL or audio_base64 up to 4 MB. Streaming audio is I-18 and is not sent through this JSON call.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "url": {
+          "type": "string"
+        },
+        "audio_base64": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "format": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "grok-voice-transcribe-2.0"
+          ]
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_tts",
+    "service": "unified",
+    "operation": "spacexsi_tts",
+    "unifiedServiceId": "I-16",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-16 | 6 cr | min_plan=pro] SpaceXSI Text to Speech (BYOK): POST /v1/tts for up to 8000 characters, or operation list_voices. Audio comes back as base64. The character bill is on the customer key. Voice cloning is not proxied.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "speak",
+            "list_voices"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "voice_id": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "output_format": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "with_timestamps": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_realtime",
+    "service": "unified",
+    "operation": "spacexsi_realtime",
+    "unifiedServiceId": "I-17",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-17 | 4 cr | min_plan=pro] SpaceXSI Realtime Voice Session (BYOK): Mints a short-lived client secret for wss://api.x.ai/v1/realtime. The browser connects to SpaceXSI with that secret. Dexmond does not proxy the audio. completed stays false because the call has not started. Speech-to-speech and realtime voice are this same socket.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expires_seconds": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "grok-voice-latest",
+            "grok-voice-3.0"
+          ]
+        },
+        "voice": {
+          "type": "string"
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "turn_detection": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_stt_stream",
+    "service": "unified",
+    "operation": "spacexsi_stt_stream",
+    "unifiedServiceId": "I-18",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-18 | 2 cr | min_plan=pro] SpaceXSI Streaming Speech to Text Session (BYOK): Validates the customer key and returns the official streaming STT websocket URL and query. The account key is not returned. The customer server opens the socket. Browser streaming is not offered because the official socket requires that key.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "grok-voice-transcribe-2.0"
+          ]
+        },
+        "encoding": {
+          "type": "string"
+        },
+        "sample_rate": {
+          "type": "integer"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_code",
+    "service": "unified",
+    "operation": "spacexsi_code",
+    "unifiedServiceId": "I-19",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-19 | 10 cr | min_plan=pro] SpaceXSI Code Execution (BYOK): One BYOK Responses call with the code_interpreter tool. Python runs in the SpaceXSI sandbox. Dexmond does not run it. A host timeout refunds Dexmond credits and is not a successful execution. There is no official deferred job id for this tool.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "system": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "max_turns": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_spacexsi_collections",
+    "service": "unified",
+    "operation": "spacexsi_collections",
+    "unifiedServiceId": "I-20",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-20 | 10 cr | min_plan=pro] SpaceXSI Collections Search (BYOK): One BYOK Responses call with file_search against collection ids the customer already created. This service does not upload documents.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "file_search": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "system": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoning": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "max_turns": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "transfer_consent",
+        "file_search"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "XAI_API_KEY",
+    "byokHeader": "X-XAI-Key"
+  },
+  {
+    "name": "dexmond_openai_responses",
+    "service": "unified",
+    "operation": "openai_responses",
+    "unifiedServiceId": "I-21",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-21 | 10 cr | min_plan=pro] OpenAI Responses API — Text, Reasoning, Multimodal & Built-In Tools: First-class OpenAI Responses API adapter supporting text, reasoning (gpt-6.3-astra/gpt-6.2-sol/gpt-6.1-terra/gpt-6-luna/gpt-5.6-terra/gpt-5.5/gpt-5.4/o4-mini), structured JSON Schema outputs, multimodal image/audio inputs, SSE streaming (/v1/openai/responses), background async jobs, and built-in tools (web_search, file_search, code_interpreter, remote mcp, image_generation, approval-gated computer_use_preview, function calling). Default store:false with DataGuardian DLP and OWASP LLM01 pre-gate.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "create",
+            "get",
+            "cancel",
+            "delete"
+          ]
+        },
+        "response_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "gpt-6.3-astra",
+            "gpt-6.2-sol",
+            "gpt-6.1-terra",
+            "gpt-6-luna",
+            "gpt-5.6-terra",
+            "gpt-5.5",
+            "gpt-5.4",
+            "gpt-5.4-mini",
+            "gpt-5.4-nano",
+            "o4-mini",
+            "o3-mini"
+          ]
+        },
+        "reasoning": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "text": {
+          "type": "string"
+        },
+        "response_format": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "web_search": {
+          "description": "true, or {allowed_domains|excluded_domains, user_location, enable_image_understanding, enable_image_search}. Unknown keys are rejected."
+        },
+        "file_search": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "code_interpreter": {
+          "type": "string"
+        },
+        "functions": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "tool_choice": {
+          "type": "string"
+        },
+        "parallel_tool_calls": {
+          "type": "boolean"
+        },
+        "max_output_tokens": {
+          "type": "string"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "conversation": {
+          "type": "string"
+        },
+        "previous_response_id": {
+          "type": "string"
+        },
+        "store": {
+          "type": "string"
+        },
+        "retention_consent": {
+          "type": "string"
+        },
+        "background": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "restore_pii": {
+          "type": "string"
+        },
+        "prompt_injection_guard": {
+          "type": "string"
+        },
+        "data_region": {
+          "type": "string"
+        },
+        "eu_project_verified": {
+          "type": "string"
+        },
+        "credential_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "OPENAI_API_KEY",
+    "byokHeader": "X-OpenAI-Key"
+  },
+  {
+    "name": "dexmond_openai_images",
+    "service": "unified",
+    "operation": "openai_images",
+    "unifiedServiceId": "I-22",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-22 | 15 cr | min_plan=pro] OpenAI Image Generation & Editing (gpt-image-2.6-flare): OpenAI Images API generations and edits (gpt-image-2.6-flare / gpt-image-2.5-sunburst / gpt-image-2 / gpt-image-1-mini) with DataGuardian DLP prompt pre-scanning, strict size/quality/format validation, BYOK or managed secret-store credentials, and multi-unit upstream cost tracking.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "generate",
+            "edit"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "gpt-image-2.6-flare",
+            "gpt-image-2.5-sunburst",
+            "gpt-image-2",
+            "gpt-image-1-mini"
+          ]
+        },
+        "size": {
+          "type": "string"
+        },
+        "quality": {
+          "type": "string"
+        },
+        "output_format": {
+          "description": "Documented object or scalar. Unknown keys are rejected by the service."
+        },
+        "background": {
+          "type": "string"
+        },
+        "moderation": {
+          "type": "string"
+        },
+        "n": {
+          "type": "integer"
+        },
+        "image_b64": {
+          "type": "string"
+        },
+        "image_mime": {
+          "type": "string"
+        },
+        "mask_b64": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "data_region": {
+          "type": "string"
+        },
+        "credential_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent",
+        "prompt"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "OPENAI_API_KEY",
+    "byokHeader": "X-OpenAI-Key"
+  },
+  {
+    "name": "dexmond_openai_audio",
+    "service": "unified",
+    "operation": "openai_audio",
+    "unifiedServiceId": "I-23",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-23 | 10 cr | min_plan=pro] OpenAI Audio (STT, TTS, Translation) & Realtime Ephemeral Sessions: OpenAI Speech-to-Text (gpt-transcribe / gpt-live-transcribe / whisper-1), audio translation, Text-to-Speech (gpt-4o-mini-tts / tts-1), and Realtime Voice ephemeral client-secret session minting (/v1/realtime/client_secrets, gpt-realtime-2.1 / gpt-realtime-2.1-mini) without ever exposing master API keys.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "operation": {
+          "type": "string",
+          "enum": [
+            "transcribe",
+            "translate",
+            "speech",
+            "realtime_session"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "audio_b64": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "mime_type": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "voice": {
+          "type": "string"
+        },
+        "response_format": {
+          "type": "string"
+        },
+        "speed": {
+          "type": "number"
+        },
+        "instructions": {
+          "type": "string"
+        },
+        "session_type": {
+          "type": "string"
+        },
+        "expires_after_seconds": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "data_region": {
+          "type": "string"
+        },
+        "credential_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "OPENAI_API_KEY",
+    "byokHeader": "X-OpenAI-Key"
+  },
+  {
+    "name": "dexmond_openai_embeddings",
+    "service": "unified",
+    "operation": "openai_embeddings",
+    "unifiedServiceId": "I-24",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "[I-24 | 3 cr | min_plan=starter] OpenAI Vector Embeddings (text-embedding-3): OpenAI Embeddings API (text-embedding-3-small / text-embedding-3-large) with DataGuardian DLP pre-redaction, bounded batch input validation, and token-metered upstream cost tracking.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "text-embedding-3-small",
+            "text-embedding-3-large",
+            "text-embedding-ada-002"
+          ]
+        },
+        "dimensions": {
+          "type": "string"
+        },
+        "encoding_format": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "data_region": {
+          "type": "string"
+        },
+        "credential_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent",
+        "input"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "OPENAI_API_KEY",
+    "byokHeader": "X-OpenAI-Key"
+  },
+  {
+    "name": "dexmond_openai_moderation",
+    "service": "unified",
+    "operation": "openai_moderation",
+    "unifiedServiceId": "I-25",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "[I-25 | 2 cr | min_plan=starter] OpenAI Omni Content Moderation: OpenAI Moderations API (omni-moderation-latest) for multimodal text and image safety classification (upstream OpenAI moderation endpoint is free; Dexmond charges orchestration credits only).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "omni-moderation-latest",
+            "text-moderation-latest"
+          ]
+        },
+        "data_region": {
+          "type": "string"
+        },
+        "credential_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent",
+        "input"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "OPENAI_API_KEY",
+    "byokHeader": "X-OpenAI-Key"
+  },
+  {
+    "name": "dexmond_openai_data",
+    "service": "unified",
+    "operation": "openai_data",
+    "unifiedServiceId": "I-26",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-26 | 10 cr | min_plan=pro] OpenAI Data, RAG, Batch, Fine-Tuning, Evals & Container Services: Tenant-isolated OpenAI Files, Vector Stores, Batches (async 24h), Fine-Tuning Jobs, Evals, Hosted Code Interpreter Containers, and Conversations APIs. Enforces tenant ownership binding and human approval (X-Dexmond-Confirm-Action: true) on destructive deletes, batches, and fine-tuning.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "get",
+            "create",
+            "upload",
+            "search",
+            "add_file",
+            "cancel",
+            "delete"
+          ]
+        },
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "confirm_action": {
+          "type": "string"
+        },
+        "retention_consent": {
+          "type": "string"
+        },
+        "file_id": {
+          "type": "string"
+        },
+        "vector_store_id": {
+          "type": "string"
+        },
+        "batch_id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "eval_id": {
+          "type": "string"
+        },
+        "container_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "content_b64": {
+          "type": "string"
+        },
+        "content_text": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "file_ids": {
+          "type": "string"
+        },
+        "input_file_id": {
+          "type": "string"
+        },
+        "endpoint": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "training_file": {
+          "type": "string"
+        },
+        "data_source_config": {
+          "type": "string"
+        },
+        "testing_criteria": {
+          "type": "string"
+        },
+        "metadata": {
+          "type": "string"
+        },
+        "data_region": {
+          "type": "string"
+        },
+        "credential_mode": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "OPENAI_API_KEY",
+    "byokHeader": "X-OpenAI-Key"
+  },
+  {
+    "name": "dexmond_anthropic_messages",
+    "service": "unified",
+    "operation": "anthropic_messages",
+    "unifiedServiceId": "I-27",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-27 | 10 cr | min_plan=pro] Anthropic Claude Messages API (BYOK-Only): Strictly BYOK-only Anthropic Claude Messages API (X-Anthropic-Key, fixed https://api.anthropic.com, anthropic-version: 2023-06-01) supporting sync & SSE streaming (/v1/anthropic/messages), prompt caching telemetry, tool_use, adaptive/extended thinking, and vision with DataGuardian DLP, OWASP LLM01 pre-gate, SSRF URL guard, and caller-asserted GDPR Art. 49 transfer_consent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001"
+          ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "max_tokens": {
+          "type": "integer"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "top_p": {
+          "type": "string"
+        },
+        "top_k": {
+          "type": "string"
+        },
+        "stop_sequences": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "tool_choice": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "string"
+        },
+        "metadata": {
+          "type": "string"
+        },
+        "stream": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "restore_pii": {
+          "type": "string"
+        },
+        "prompt_injection_guard": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "ANTHROPIC_API_KEY",
+    "byokHeader": "X-Anthropic-Key"
+  },
+  {
+    "name": "dexmond_anthropic_count_tokens",
+    "service": "unified",
+    "operation": "anthropic_count_tokens",
+    "unifiedServiceId": "I-28",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "[I-28 | 1 cr | min_plan=starter] Anthropic Claude Message Token Counter (BYOK-Only): Strictly BYOK-only Anthropic Claude Messages token counter (/v1/anthropic/messages/count_tokens) with DataGuardian DLP, OWASP LLM01 pre-gate, SSRF URL guard, and caller-asserted GDPR Art. 49 transfer_consent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001"
+          ]
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "tool_choice": {
+          "type": "string"
+        },
+        "thinking": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "prompt_injection_guard": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "ANTHROPIC_API_KEY",
+    "byokHeader": "X-Anthropic-Key"
+  },
+  {
+    "name": "dexmond_gemini_generate",
+    "service": "unified",
+    "operation": "gemini_generate",
+    "unifiedServiceId": "I-29",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-29 | 10 cr | min_plan=pro] Google Gemini GenerateContent API (BYOK-Only): Strictly BYOK-only Google Gemini GenerateContent API (X-Gemini-Key transmitted upstream exclusively via x-goog-api-key header, never URL query) supporting sync & SSE streaming (/v1/gemini/generate), responseSchema structured JSON, Google Search grounding, thinkingConfig, and vision/audio inlineData with DataGuardian DLP, OWASP LLM01 pre-gate, SSRF URL guard, and caller-asserted GDPR Art. 49 transfer_consent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-pro-preview",
+            "gemini-2.5-pro",
+            "gemini-2.5-flash",
+            "gemini-2.5-flash-lite"
+          ]
+        },
+        "contents": {
+          "type": "string"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "system": {
+          "type": "string"
+        },
+        "systemInstruction": {
+          "type": "string"
+        },
+        "generationConfig": {
+          "type": "string"
+        },
+        "temperature": {
+          "type": "number"
+        },
+        "topP": {
+          "type": "string"
+        },
+        "topK": {
+          "type": "string"
+        },
+        "maxOutputTokens": {
+          "type": "string"
+        },
+        "stopSequences": {
+          "type": "string"
+        },
+        "responseMimeType": {
+          "type": "string"
+        },
+        "responseSchema": {
+          "type": "string"
+        },
+        "thinkingConfig": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "google_search": {
+          "type": "string"
+        },
+        "toolConfig": {
+          "type": "string"
+        },
+        "safetySettings": {
+          "type": "string"
+        },
+        "cachedContent": {
+          "type": "string"
+        },
+        "stream": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "restore_pii": {
+          "type": "string"
+        },
+        "prompt_injection_guard": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "GEMINI_API_KEY",
+    "byokHeader": "X-Gemini-Key"
+  },
+  {
+    "name": "dexmond_gemini_embeddings",
+    "service": "unified",
+    "operation": "gemini_embeddings",
+    "unifiedServiceId": "I-30",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "[I-30 | 3 cr | min_plan=starter] Google Gemini Vector Embeddings API (BYOK-Only): Strictly BYOK-only Google Gemini Embeddings API (/v1/gemini/embeddings, single embedContent and batchEmbedContents via x-goog-api-key header only) supporting gemini-embedding-001 and gemini-embedding-2 with DataGuardian DLP, OWASP LLM01 pre-gate, and caller-asserted GDPR Art. 49 transfer_consent.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "gemini-embedding-001",
+            "gemini-embedding-2"
+          ]
+        },
+        "input": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "text": {
+          "type": "string"
+        },
+        "texts": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "requests": {
+          "type": "string"
+        },
+        "taskType": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "outputDimensionality": {
+          "type": "string"
+        },
+        "dimensions": {
+          "type": "string"
+        },
+        "dlp_mode": {
+          "type": "string"
+        },
+        "prompt_injection_guard": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "transfer_consent"
+      ],
+      "additionalProperties": true
+    },
+    "byokEnv": "GEMINI_API_KEY",
+    "byokHeader": "X-Gemini-Key"
+  },
+  {
+    "name": "dexmond_xmod_deliberate",
+    "service": "unified",
+    "operation": "xmod_deliberate",
+    "unifiedServiceId": "E-01",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "description": "[E-01 | 75 cr | min_plan=enterprise] Four-Model Adversarial Deliberation & Fact-Audited Brief (XMOD Deliberate): Bounded multi-round adversarial model debate with evidence URL verification, arithmetic checking, and claim adjudication (BYOK).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string"
+        },
+        "providers": {
+          "type": "string"
+        },
+        "rounds": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "evidence_urls": {
+          "type": "string"
+        },
+        "transfer_consent": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "prompt"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_atlas_twin",
+    "service": "unified",
+    "operation": "atlas_twin",
+    "unifiedServiceId": "E-02",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[E-02 | 50 cr | min_plan=enterprise] Infrastructure Digital Twin, Drift & Attack-Path Analysis (ATLAS Twin): Read-only & customer-imported infrastructure Digital Twin queries, drift/change inspection, impact analysis, and security attack-path enumeration with X-Atlas-Customer isolation.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "digital_twin",
+            "changes",
+            "inventory",
+            "impact",
+            "attack_paths",
+            "import_inventory"
+          ]
+        },
+        "tenant_id": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation",
+        "tenant_id"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_atlas_analytics",
+    "service": "unified",
+    "operation": "atlas_analytics",
+    "unifiedServiceId": "E-03",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[E-03 | 60 cr | min_plan=enterprise] Operational What-If, Monte Carlo & Process Simulation (ATLAS Analytics): Bounded what-if financial/capacity scenario modeling, scenario comparison, and capped Monte Carlo process simulations (<=2,000 runs) per tenant workspace.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "operation": {
+          "type": "string",
+          "enum": [
+            "what_if",
+            "finance_what_if",
+            "capacity_what_if",
+            "scenarios_compare",
+            "process_simulate",
+            "company_report"
+          ]
+        },
+        "tenant_id": {
+          "type": "string"
+        },
+        "process_id": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "operation",
+        "tenant_id"
+      ],
+      "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_atlas_remediate",
+    "service": "unified",
+    "operation": "atlas_remediate",
+    "unifiedServiceId": "E-04",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[E-04 | 40 cr | min_plan=enterprise] Pre-Flight Change Gate & Exact Minimum-Cost Attack-Path Remediation Solver: Enumerates simple attack paths (from raw nodes/edges or Terraform HCL / Kubernetes YAML IaC), computes pre-flight delta for proposed topology changes, solves the exact minimum-cost hitting-set cut via Branch-and-Bound, and independently proves 0 reachable crown jewels via BFS.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "terraform_hcl": {
+          "type": "string"
+        },
+        "kubernetes_yaml": {
+          "type": "string"
+        },
+        "entry_points": {
+          "type": "string"
+        },
+        "crown_jewels": {
+          "type": "string"
+        },
+        "proposed_changes": {
+          "type": "string"
+        },
+        "max_budget": {
+          "type": "integer"
+        },
+        "max_paths": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "nodes",
+        "edges"
+      ],
+      "additionalProperties": true
+    }
   },
 
   // --- LOCAL LOOPBACK EDGE AGENT BRIDGES (SELF-HOSTED ON 127.0.0.1) ---
@@ -601,7 +2756,22 @@ function send(obj) {
 
 const MODULES_URL = API_URL.replace(/\/commerce\.php$/, '/modules.php');
 
+const FORBIDDEN_CREDENTIAL_ARG_RE = /^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?key|x[_-]?dexmond[_-]?key|openai[_-]?api[_-]?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret)$/i;
+
 async function invokeDexmond(tool, args) {
+  if (args && typeof args === 'object' && Object.keys(args).some((k) => FORBIDDEN_CREDENTIAL_ARG_RE.test(k))) {
+    return {
+      isError: true,
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          ok: false,
+          error: 'API_KEY_IN_ARGUMENTS_FORBIDDEN',
+          message: 'Never pass API keys inside MCP tool arguments. Configure DEXMOND_API_KEY and BYOK provider keys (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, XAI_API_KEY) via MCP server environment variables.',
+        }, null, 2),
+      }],
+    };
+  }
   if (tool.localBridge) {
     return invokeLocalBridge(tool.localBridge, args || {});
   }
@@ -635,14 +2805,27 @@ async function invokeDexmond(tool, args) {
   }
   const idem = 'mcp-' + crypto.randomBytes(10).toString('hex');
   if (tool.unifiedServiceId) {
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Dexmond-Key': API_KEY,
+      'X-API-Key': API_KEY,
+      'Idempotency-Key': idem,
+    };
+    if (tool.byokEnv && tool.byokHeader) {
+      const byokVal = (process.env[tool.byokEnv] || '').trim();
+      if (byokVal) {
+        if (/[\r\n\x00-\x1f\x7f]/.test(byokVal)) {
+          return { isError: true, content: [{ type: 'text', text: `Invalid ${tool.byokEnv} value (control characters rejected).` }] };
+        }
+        headers[tool.byokHeader] = byokVal;
+      }
+    }
+    if (args?.confirm_action === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
     const res = await fetch(`${UNIFIED_API_URL}/v1/execute`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Dexmond-Key': API_KEY,
-        'X-API-Key': API_KEY,
-        'Idempotency-Key': idem,
-      },
+      headers,
       body: JSON.stringify({
         service_id: tool.unifiedServiceId,
         params: args || {},
@@ -676,7 +2859,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.7.1';
+const SERVER_VERSION = '2.8.0';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const MUTATING_TOOLS = new Set([
@@ -741,8 +2924,8 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (34 Tools)',
-    description: 'Live JSON catalog of all 34 EU-hosted security, AI firewall, MCP audit, SQL, GDPR/AI Act, malware, AUTODRONE safety, Sentinel DPI, SBOM/LOD, StealthDrive, Attack-Path Solver, Unified API v1.4 discovery, and local loopback bridge tools.',
+    name: 'Dexmond MCP Tool Catalog (71 Tools)',
+    description: 'Live JSON catalog of all 71 annotated tools (all 44 live api.dexmond.com/mcp Unified API tools including SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Sentinel, MIE, AUTODRONE, ATLAS, plus legacy aliases & local loopback edge bridges).',
     mimeType: 'application/json',
   },
   {
