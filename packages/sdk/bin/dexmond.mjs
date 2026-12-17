@@ -11,13 +11,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DexmondClient } from '../index.mjs';
-import { DexmondUnifiedClient } from '../unified.mjs';
+import { DexmondUnifiedClient, isLoopbackUrl, validateSafeBaseUrl } from '../unified.mjs';
 
 const CLI_VERSION = '3.10.0';
 const HOSTED_MCP_URL = 'https://api.dexmond.com/mcp';
 const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.8.0';
 const DEFAULT_UNIFIED_URL = 'https://api.dexmond.com';
-const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
 
 const MCP_CLIENT_TARGETS = Object.freeze({
   cursor: Object.freeze({ relPath: '.cursor/mcp.json', rootKey: 'mcpServers' }),
@@ -27,6 +26,141 @@ const MCP_CLIENT_TARGETS = Object.freeze({
 });
 
 const VALID_MODEL_PROVIDERS = new Set(['all', 'openai', 'anthropic', 'gemini', 'spacexsi']);
+const VALID_ADK_MODES = new Set(['agent_card', 'tool_call', 'a2a_envelope']);
+const SECRET_ENV_VARS = [
+  'DEXMOND_API_KEY',
+  'VERTEX_ACCESS_TOKEN',
+  'GOOGLE_VERTEX_ACCESS_TOKEN',
+  'X_VERTEX_ACCESS_TOKEN',
+  'GEMINI_API_KEY',
+  'OPENAI_API_KEY',
+  'ANTHROPIC_API_KEY',
+  'XAI_API_KEY',
+];
+
+function redactSecrets(text, extraValues = []) {
+  let outStr = String(text ?? '');
+  const literals = new Set();
+  for (const envName of SECRET_ENV_VARS) {
+    const val = process.env[envName];
+    if (typeof val === 'string' && val.trim().length >= 6) literals.add(val.trim());
+  }
+  for (const v of extraValues) {
+    if (typeof v === 'string' && v.trim().length >= 6) literals.add(v.trim());
+  }
+  for (const secret of literals) {
+    outStr = outStr.split(secret).join('[REDACTED]');
+  }
+  outStr = outStr
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
+    .replace(/\bX-Vertex-Access-Token\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Vertex-Access-Token=[REDACTED]')
+    .replace(/\bX-API-Key\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-API-Key=[REDACTED]')
+    .replace(/\bX-Dexmond-Key\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Dexmond-Key=[REDACTED]')
+    .replace(/\bAuthorization\s*[:=]\s*Bearer\s+[^\s,'";}\]]+/gi, 'Authorization: Bearer [REDACTED]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g, 'Bearer [REDACTED]')
+    .replace(/\bya29\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_VERTEX_TOKEN]')
+    .replace(/\bAQ\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_GOOGLE_TOKEN]')
+    .replace(/\bdx[mk]_(?:live|test)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bdx_(?:live|test)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bdxk_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_GOOGLE_KEY]')
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '[REDACTED_JWT]');
+  return outStr;
+}
+
+function readJsonFileStrict(filePath, flagName = '--file') {
+  if (!filePath || typeof filePath !== 'string' || !filePath.trim()) {
+    throw new Error(`Missing required ${flagName} <path>.`);
+  }
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+    throw new Error(`File not found or not a regular file for ${flagName}: "${filePath}".`);
+  }
+  const raw = fs.readFileSync(filePath, 'utf8');
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Invalid JSON in ${flagName} "${filePath}": ${err.message}`);
+  }
+}
+
+async function runGoogleVertexModels(rawArgs) {
+  const flags = parseFlagArgs(rawArgs, {
+    valueFlags: ['--base-url'],
+    boolFlags: ['--json'],
+  });
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  const unified = new DexmondUnifiedClient({ baseUrl });
+  const data = await unified.googleVertexModels();
+  out(data);
+}
+
+async function runGoogleAdkValidate(rawArgs, apiKey) {
+  const flags = parseFlagArgs(rawArgs, {
+    valueFlags: ['--file', '--mode', '--policy', '--base-url'],
+    boolFlags: ['--json', '--sign-receipt'],
+  });
+  const filePath = flags['--file'];
+  const mode = String(flags['--mode'] || '').trim();
+  if (!filePath) {
+    throw new Error('Usage: dexmond google-adk-validate --file <path> --mode <agent_card|tool_call|a2a_envelope> [--policy <path>] [--base-url <url>]');
+  }
+  if (!VALID_ADK_MODES.has(mode)) {
+    throw new Error(`Invalid or missing --mode "${mode}". Expected one of: agent_card, tool_call, a2a_envelope.`);
+  }
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  const payloadDoc = readJsonFileStrict(filePath, '--file');
+  if (!payloadDoc || typeof payloadDoc !== 'object' || Array.isArray(payloadDoc)) {
+    throw new Error(`Expected top-level JSON object in --file "${filePath}".`);
+  }
+  let policyDoc;
+  if (flags['--policy']) {
+    policyDoc = readJsonFileStrict(flags['--policy'], '--policy');
+    if (!policyDoc || typeof policyDoc !== 'object' || Array.isArray(policyDoc)) {
+      throw new Error(`Expected top-level JSON object in --policy "${flags['--policy']}".`);
+    }
+  }
+  const unified = new DexmondUnifiedClient({ apiKey, baseUrl });
+  const result = await unified.googleAdkValidate(
+    {
+      mode,
+      payload: payloadDoc,
+      ...(policyDoc ? { policy: policyDoc } : {}),
+    },
+    { signReceipt: Boolean(flags['--sign-receipt']) }
+  );
+  out(result);
+}
+
+async function runGoogleSccExport(rawArgs, apiKey) {
+  const flags = parseFlagArgs(rawArgs, {
+    valueFlags: ['--file', '--base-url'],
+    boolFlags: ['--json', '--sign-receipt'],
+  });
+  const filePath = flags['--file'];
+  if (!filePath) {
+    throw new Error('Usage: dexmond google-scc-export --file <path> [--base-url <url>]');
+  }
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  const doc = readJsonFileStrict(filePath, '--file');
+  if (!doc || typeof doc !== 'object') {
+    throw new Error(`Expected JSON object or findings array in --file "${filePath}".`);
+  }
+  const exportPayload = Array.isArray(doc) ? { findings: doc } : doc;
+  const unified = new DexmondUnifiedClient({ apiKey, baseUrl });
+  const result = await unified.googleSccExport(exportPayload, {
+    signReceipt: Boolean(flags['--sign-receipt']),
+  });
+  out(result);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.DEXMOND_CONFIG_PATH || path.join(os.homedir(), '.dexmond', 'config.json');
@@ -50,106 +184,6 @@ function readFileOrText(arg) {
   if (!arg) return '';
   if (fs.existsSync(arg) && fs.statSync(arg).isFile()) return fs.readFileSync(arg, 'utf8');
   return arg;
-}
-
-function isLoopbackHost(hostname) {
-  const h = String(hostname || '').toLowerCase();
-  return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h === '[::1]';
-}
-
-function isLoopbackUrl(rawUrl) {
-  try {
-    const u = new URL(String(rawUrl || '').trim());
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
-    if (u.username || u.password) return false;
-    return isLoopbackHost(u.hostname);
-  } catch (_) {
-    return false;
-  }
-}
-
-function isBlockedIpv4(ip) {
-  const parts = String(ip || '').split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
-  if (a === 127) return false;
-  if (a === 0) return true; // 0.0.0.0/8
-  if (a === 10) return true; // RFC1918 10.0.0.0/8
-  if (a === 169 && b === 254) return true; // Link-local & AWS/GCP/Azure IMDS 169.254.0.0/16
-  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
-  if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Alibaba IMDS 100.64.0.0/10
-  return false;
-}
-
-function isBlockedSsrfHost(hostname) {
-  const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!raw) return true;
-  if (
-    raw === 'metadata.google.internal'
-    || raw === 'metadata.goog'
-    || raw === 'metadata'
-    || raw === 'instance-data'
-    || raw.endsWith('.internal')
-    || raw.endsWith('.local')
-  ) {
-    return true;
-  }
-  if (raw.startsWith('::ffff:')) {
-    const tail = raw.slice(7);
-    if (tail.includes('.')) return isBlockedIpv4(tail);
-    const hexParts = tail.split(':');
-    if (hexParts.length === 2) {
-      const hi = parseInt(hexParts[0], 16);
-      const lo = parseInt(hexParts[1], 16);
-      if (Number.isFinite(hi) && Number.isFinite(lo)) {
-        return isBlockedIpv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
-      }
-    }
-    return true;
-  }
-  if (raw.includes(':')) {
-    if (raw === '::1') return false;
-    if (raw === '::' || raw === '0:0:0:0:0:0:0:0') return true;
-    if (/^(fe[89ab]|fc|fd)/i.test(raw)) return true;
-    return false;
-  }
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) {
-    return isBlockedIpv4(raw);
-  }
-  return false;
-}
-
-function validateSafeBaseUrl(rawUrl, flagName = '--base-url') {
-  const trimmed = String(rawUrl || '').trim();
-  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) {
-    throw new Error(`INVALID_URL: ${flagName} must be a valid https:// URL (or http:// loopback).`);
-  }
-  let u;
-  try {
-    u = new URL(trimmed);
-  } catch {
-    throw new Error(`INVALID_URL: ${flagName} is not a valid URL: "${trimmed}".`);
-  }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') {
-    throw new Error(`INVALID_URL: ${flagName} only allows https:// (or http:// for loopback), got "${u.protocol}".`);
-  }
-  if (u.username || u.password) {
-    throw new Error(`INVALID_URL: ${flagName} must not embed credentials.`);
-  }
-  if (u.search || u.hash) {
-    throw new Error(`INVALID_URL: ${flagName} must not contain query parameters or fragments.`);
-  }
-  const host = u.hostname.toLowerCase();
-  if (isBlockedSsrfHost(host)) {
-    throw new Error(`SSRF_BLOCKED: Refusing private, link-local, or cloud metadata host "${host}" for ${flagName}.`);
-  }
-  const loopback = isLoopbackHost(host);
-  if (u.protocol === 'http:' && !loopback) {
-    throw new Error(`INSECURE_URL: ${flagName} requires https:// for non-loopback hosts (got "${u.origin}").`);
-  }
-  const cleanPath = u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, '');
-  return `${u.origin}${cleanPath}`;
 }
 
 function parseFlagArgs(rawArgs, { valueFlags = [], boolFlags = [] } = {}) {
@@ -937,6 +971,14 @@ Engineering, Compliance & Analytics:
   dexmond sentinel '<rules-json>'  Sentinel 2.0 UFW/nftables/WAF compiler
   dexmond intellidex <SYM> <p,...> IntelliDex quant analytics [Analysis Only]
 
+Google Cloud Ecosystem (EU Sovereign M4):
+  dexmond google-vertex-models [--base-url <url>] [--json]
+                                   List supported EU-sovereign Vertex AI models (no key needed)
+  dexmond google-adk-validate --file <path> --mode <agent_card|tool_call|a2a_envelope> [--policy <path>] [--base-url <url>]
+                                   Validate a local ADK Agent Card, tool_call, or a2a_envelope JSON via Unified API
+  dexmond google-scc-export --file <path> [--base-url <url>]
+                                   Export findings JSON to Google Cloud SCC v2 payload
+
 Jobs & Universal Caller:
   dexmond jobs [job-uuid]          List or inspect Tier-B async worker jobs
   dexmond call <svc> <op> '<json>' Invoke any Dexmond commercial API operation`);
@@ -957,6 +999,11 @@ Jobs & Universal Caller:
   if (cmd === 'probe') {
     const healthy = await runProbe(args);
     if (!healthy) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'google-vertex-models') {
+    await runGoogleVertexModels(args);
     return;
   }
 
@@ -1003,6 +1050,16 @@ Jobs & Universal Caller:
   if (cmd === 'mcp-audit') {
     const raw = readFileOrText(args.join(' '));
     return out(await client.shield.mcpAudit(raw));
+  }
+
+  if (cmd === 'google-adk-validate') {
+    await runGoogleAdkValidate(args, client.apiKey);
+    return;
+  }
+
+  if (cmd === 'google-scc-export') {
+    await runGoogleSccExport(args, client.apiKey);
+    return;
   }
 
   if (cmd === 'install-mcp') {
@@ -1066,6 +1123,8 @@ Jobs & Universal Caller:
 }
 
 main().catch((err) => {
-  console.error(JSON.stringify({ ok: false, error: err.message, status: err.status || 1 }, null, 2));
+  const savedCfg = fs.existsSync(CONFIG_PATH) ? readConfig() : {};
+  const safeMsg = redactSecrets(err?.message || String(err), [savedCfg.apiKey]);
+  console.error(JSON.stringify({ ok: false, error: safeMsg, status: err?.status || 1 }, null, 2));
   process.exit(1);
 });

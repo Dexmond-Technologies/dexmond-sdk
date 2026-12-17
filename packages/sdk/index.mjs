@@ -230,6 +230,31 @@ export class DexmondClient {
     return this.unified(opts).compileSentinelPolicy(params, opts);
   }
 
+  /** Google Vertex AI EU model catalog (`GET /v1/google/vertex/models`) via Unified API v1.4. */
+  async googleVertexModels(opts = {}) {
+    return this.unified(opts).googleVertexModels();
+  }
+
+  /** EU-sovereign Google Vertex AI generation (`POST /v1/google/vertex/generate`) via Unified API v1.4. */
+  async googleVertexGenerate(payload, opts = {}) {
+    return this.unified(opts).googleVertexGenerate(payload, opts);
+  }
+
+  /** Google ADK Agent Card / tool_call validator (`POST /v1/google/adk/validate`) via Unified API v1.4. */
+  async googleAdkValidate(payload, opts = {}) {
+    return this.unified(opts).googleAdkValidate(payload, opts);
+  }
+
+  /** Google Cloud Security Command Center v2 exporter (`POST /v1/google/exports/scc`) via Unified API v1.4. */
+  async googleSccExport(payload, opts = {}) {
+    return this.unified(opts).googleSccExport(payload, opts);
+  }
+
+  /** Google BigQuery EU audit row formatter (`POST /v1/google/exports/bigquery-audit`) via Unified API v1.4. */
+  async googleBigQueryAuditFormat(payload, opts = {}) {
+    return this.unified(opts).googleBigQueryAuditFormat(payload, opts);
+  }
+
   async call(service, operation, input = {}, opts = {}) {
     const idemKey = opts.idempotencyKey || ('dxsdk-' + crypto.randomBytes(12).toString('hex'));
     const body = JSON.stringify({
@@ -300,10 +325,14 @@ export default DexmondClient;
 export {
   DEFAULT_UNIFIED_BASE_URL,
   DEFAULT_COMMERCE_BASE_URL,
+  GOOGLE_VERTEX_EU_LOCATIONS,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,
   getBillingEconomics,
+  isLoopbackUrl,
+  validateSafeBaseUrl,
+  resolvePinnedUrl,
 } from './unified.mjs';
 
 export {

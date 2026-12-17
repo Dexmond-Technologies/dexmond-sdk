@@ -6,6 +6,12 @@ import type {
   DroneMissionValidateParams,
   DroneRoutePlanParams,
   FetchToolsOptions,
+  GoogleAdkValidatePayload,
+  GoogleBigQueryAuditFormatPayload,
+  GoogleRequestOptions,
+  GoogleSccExportPayload,
+  GoogleVertexGenerateOptions,
+  GoogleVertexGeneratePayload,
   PilotReleaseVerifyParams,
   SentinelPolicyCompileParams,
   UnifiedClientOptions,
@@ -128,16 +134,33 @@ export class DexmondClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  googleVertexModels(opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+  googleVertexGenerate(payload: GoogleVertexGeneratePayload, opts?: GoogleVertexGenerateOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  googleAdkValidate(payload: GoogleAdkValidatePayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  googleSccExport(payload: GoogleSccExportPayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  googleBigQueryAuditFormat(payload: GoogleBigQueryAuditFormatPayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
 }
 export default DexmondClient;
 
 export {
   DEFAULT_UNIFIED_BASE_URL,
   DEFAULT_COMMERCE_BASE_URL,
+  GOOGLE_VERTEX_EU_LOCATIONS,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,
   getBillingEconomics,
+  isLoopbackUrl,
+  validateSafeBaseUrl,
+  resolvePinnedUrl,
+  type GoogleVertexEuLocation,
+  type GoogleAdkValidateMode,
+  type GoogleRequestOptions,
+  type GoogleVertexGenerateOptions,
+  type GoogleVertexGeneratePayload,
+  type GoogleAdkValidatePayload,
+  type GoogleSccExportPayload,
+  type GoogleBigQueryAuditFormatPayload,
   type UnifiedToolFormat,
   type UnifiedServiceTier,
   type DiscoverModulesOptions,
