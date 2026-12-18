@@ -922,6 +922,9 @@ export class DexmondUnifiedClient {
     if (opts.confirmAction === true) {
       headers['X-Dexmond-Confirm-Action'] = 'true';
     }
+    if (opts.confirmCall) {
+      headers['X-Dexmond-Confirm-Call'] = validateHeaderString(opts.confirmCall, 'X-Dexmond-Confirm-Call');
+    }
 
     return this._fetchJson(`${this.baseUrl}/v1/execute`, {
       method: 'POST',
@@ -1113,6 +1116,9 @@ export class DexmondUnifiedClient {
     if (opts.confirmAction === true) {
       headers['X-Dexmond-Confirm-Action'] = 'true';
     }
+    if (opts.confirmCall) {
+      headers['X-Dexmond-Confirm-Call'] = validateHeaderString(opts.confirmCall, 'X-Dexmond-Confirm-Call');
+    }
     if (opts.idempotencyKey) {
       headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
     }
@@ -1296,6 +1302,9 @@ export class DexmondUnifiedClient {
     if (opts.confirmAction === true) {
       headers['X-Dexmond-Confirm-Action'] = 'true';
     }
+    if (opts.confirmCall) {
+      headers['X-Dexmond-Confirm-Call'] = validateHeaderString(opts.confirmCall, 'X-Dexmond-Confirm-Call');
+    }
     if (opts.idempotencyKey) {
       headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
     }
@@ -1356,6 +1365,9 @@ export class DexmondUnifiedClient {
     }
     if (opts.confirmAction === true) {
       headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+    if (opts.confirmCall) {
+      headers['X-Dexmond-Confirm-Call'] = validateHeaderString(opts.confirmCall, 'X-Dexmond-Confirm-Call');
     }
     if (opts.idempotencyKey) {
       headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');

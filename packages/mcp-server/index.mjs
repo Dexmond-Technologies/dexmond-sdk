@@ -1672,7 +1672,7 @@ const TOOLS = [
     "unifiedServiceId": "I-19",
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": false,
       "openWorldHint": true
     },
@@ -1782,7 +1782,7 @@ const TOOLS = [
       "idempotentHint": false,
       "openWorldHint": true
     },
-    "description": "[I-21 | 10 cr | min_plan=pro] OpenAI Responses API — Text, Reasoning, Multimodal & Built-In Tools: First-class OpenAI Responses API adapter supporting text, reasoning (gpt-6.3-astra/gpt-6.2-sol/gpt-6.1-terra/gpt-6-luna/gpt-5.6-terra/gpt-5.5/gpt-5.4/o4-mini), structured JSON Schema outputs, multimodal image/audio inputs, SSE streaming (/v1/openai/responses), background async jobs, and built-in tools (web_search, file_search, code_interpreter, remote mcp, image_generation, approval-gated computer_use_preview, function calling). Default store:false with DataGuardian DLP and OWASP LLM01 pre-gate.",
+    "description": "[I-21 | 10 cr | min_plan=pro] OpenAI Responses API — Text, Reasoning, Multimodal & Built-In Tools: First-class OpenAI Responses API adapter supporting text, reasoning (gpt-6.3-astra/gpt-6.2-sol/gpt-6.1-terra/gpt-6-luna/gpt-5.6-terra/gpt-5.5/gpt-5.4), structured JSON Schema outputs, multimodal image/audio inputs, SSE streaming (/v1/openai/responses), background async jobs, and built-in tools (web_search, file_search, code_interpreter, remote mcp, image_generation, approval-gated computer_use_preview, function calling). Default store:false with DataGuardian DLP and OWASP LLM01 pre-gate.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1830,9 +1830,7 @@ const TOOLS = [
             "gpt-5.5",
             "gpt-5.4",
             "gpt-5.4-mini",
-            "gpt-5.4-nano",
-            "o4-mini",
-            "o3-mini"
+            "gpt-5.4-nano"
           ]
         },
         "reasoning": {
@@ -1927,7 +1925,7 @@ const TOOLS = [
       "idempotentHint": false,
       "openWorldHint": true
     },
-    "description": "[I-22 | 15 cr | min_plan=pro] OpenAI Image Generation & Editing (gpt-image-2.6-flare): OpenAI Images API generations and edits (gpt-image-2.6-flare / gpt-image-2.5-sunburst / gpt-image-2 / gpt-image-1-mini) with DataGuardian DLP prompt pre-scanning, strict size/quality/format validation, BYOK or managed secret-store credentials, and multi-unit upstream cost tracking.",
+    "description": "[I-22 | 15 cr | min_plan=pro] OpenAI Image Generation & Editing (gpt-image-2.6-flare): OpenAI Images API generations and edits (gpt-image-2.6-flare / gpt-image-2.6-sunburst / gpt-image-2.5-sunburst / gpt-image-2) with DataGuardian DLP prompt pre-scanning, strict size/quality/format validation, BYOK or managed secret-store credentials, and multi-unit upstream cost tracking.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1951,9 +1949,9 @@ const TOOLS = [
           "type": "string",
           "enum": [
             "gpt-image-2.6-flare",
+            "gpt-image-2.6-sunburst",
             "gpt-image-2.5-sunburst",
-            "gpt-image-2",
-            "gpt-image-1-mini"
+            "gpt-image-2"
           ]
         },
         "size": {
@@ -2013,7 +2011,7 @@ const TOOLS = [
       "idempotentHint": false,
       "openWorldHint": true
     },
-    "description": "[I-23 | 10 cr | min_plan=pro] OpenAI Audio (STT, TTS, Translation) & Realtime Ephemeral Sessions: OpenAI Speech-to-Text (gpt-transcribe / gpt-live-transcribe / whisper-1), audio translation, Text-to-Speech (gpt-4o-mini-tts / tts-1), and Realtime Voice ephemeral client-secret session minting (/v1/realtime/client_secrets, gpt-realtime-2.1 / gpt-realtime-2.1-mini) without ever exposing master API keys.",
+    "description": "[I-23 | 10 cr | min_plan=pro] OpenAI Audio (STT, TTS, Translation) & Realtime Ephemeral Sessions: OpenAI Speech-to-Text (gpt-transcribe / gpt-live-transcribe / whisper-1), audio translation, Text-to-Speech (gpt-4o-mini-tts / tts-1), and Realtime Voice ephemeral client-secret session minting (/v1/realtime/client_secrets, gpt-realtime-2.1 / gpt-realtime-2.1-mini / gpt-realtime-mini) without ever exposing master API keys.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2182,8 +2180,7 @@ const TOOLS = [
         "model": {
           "type": "string",
           "enum": [
-            "omni-moderation-latest",
-            "text-moderation-latest"
+            "omni-moderation-latest"
           ]
         },
         "data_region": {
@@ -3272,9 +3269,9 @@ async function invokeDexmond(tool, args) {
         headers[tool.byokHeader] = byokVal;
       }
     }
-    if (args?.confirm_action === true) {
-      headers['X-Dexmond-Confirm-Action'] = 'true';
-    }
+    // Security invariant (CRIT-2 / O-3 / r-00 F3): NEVER promote untrusted LLM tool arguments
+    // (`args.confirm_action === true`) into out-of-band `X-Dexmond-Confirm-Action: true` headers
+    // on unified provider mutations. Confirmation must come strictly out-of-band from the caller.
     const { res, text } = await safeMcpFetch(`${UNIFIED_API_URL}/v1/execute`, {
       method: 'POST',
       headers,
