@@ -27,6 +27,10 @@ const MCP_CLIENT_TARGETS = Object.freeze({
 });
 
 const VALID_MODEL_PROVIDERS = new Set(['all', 'openai', 'anthropic', 'gemini', 'spacexsi']);
+const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
+const CLOUDCUT_MAX_FILE_BYTES = 256 * 1024;
+const CLOUDCUT_MAX_PROJECT_BYTES = 1024 * 1024;
+const CLOUDCUT_SKIP_DIRS = new Set(['.git', 'node_modules', '.terraform', 'vendor', 'dist', 'build', '.venv', 'venv']);
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.DEXMOND_CONFIG_PATH || path.join(os.homedir(), '.dexmond', 'config.json');
@@ -899,6 +903,239 @@ async function runMcpCheck(targetUrl, apiKey) {
   };
 }
 
+function isCloudcutTerraformFile(fileName) {
+  const lower = String(fileName || '').toLowerCase();
+  return (
+    lower.endsWith('.tf')
+    || lower.endsWith('.tf.json')
+    || lower.endsWith('.tfvars')
+    || lower.endsWith('.tfvars.json')
+  );
+}
+
+function readRegularFileNoFollow(filePath, label, maxBytes) {
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow);
+    const fstat = fs.fstatSync(fd);
+    if (!fstat.isFile()) {
+      throw new Error(`INVALID_TARGET: "${label}" is not a regular file.`);
+    }
+    if (fstat.size > maxBytes) {
+      throw new Error(`FILE_TOO_LARGE: "${label}" (${fstat.size} bytes) exceeds per-file 256 KiB (${maxBytes} bytes) cap.`);
+    }
+    const buf = fs.readFileSync(fd);
+    if (buf.length > maxBytes) {
+      throw new Error(`FILE_TOO_LARGE: "${label}" (${buf.length} bytes) exceeds per-file 256 KiB (${maxBytes} bytes) cap.`);
+    }
+    return { content: buf.toString('utf8'), bytes: buf.length };
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new Error(`SYMLINK_REFUSED: Refusing to read symlink "${label}".`);
+    }
+    throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function collectCloudcutTerraformFiles(targetArg) {
+  const rawTarget = String(targetArg || '').trim();
+  if (!rawTarget || CONTROL_CHAR_RE.test(rawTarget)) {
+    throw new Error('Usage: dexmond cloudcut-scan <dir-or-file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]');
+  }
+  const rawSegments = rawTarget.split(/[\\/]/);
+  if (rawSegments.includes('..')) {
+    throw new Error(`PATH_TRAVERSAL_BLOCKED: Refusing parent traversal ".." in path "${rawTarget}".`);
+  }
+
+  let absTarget;
+  if (path.isAbsolute(rawTarget)) {
+    absTarget = path.resolve(rawTarget);
+  } else {
+    const cwdReal = fs.realpathSync(process.cwd());
+    absTarget = path.resolve(cwdReal, rawTarget);
+    const relFromCwd = path.relative(cwdReal, absTarget);
+    if (relFromCwd.startsWith('..') || path.isAbsolute(relFromCwd)) {
+      throw new Error(`PATH_TRAVERSAL_BLOCKED: Target "${rawTarget}" escapes current working directory.`);
+    }
+    // Check intermediate components from cwd to target for symlinks
+    if (relFromCwd) {
+      let walkPath = cwdReal;
+      for (const seg of relFromCwd.split(path.sep).filter(Boolean)) {
+        walkPath = path.join(walkPath, seg);
+        const st = lstatOrNull(walkPath);
+        if (st && st.isSymbolicLink()) {
+          throw new Error(`SYMLINK_REFUSED: Refusing to traverse symlink "${seg}" in "${rawTarget}".`);
+        }
+      }
+    }
+  }
+
+  const targetStat = lstatOrNull(absTarget);
+  if (!targetStat) {
+    throw new Error(`NOT_FOUND: Target path "${rawTarget}" does not exist.`);
+  }
+  if (targetStat.isSymbolicLink()) {
+    throw new Error(`SYMLINK_REFUSED: Refusing to scan symlink "${rawTarget}".`);
+  }
+
+  const files = [];
+  let totalBytes = 0;
+
+  if (targetStat.isFile()) {
+    const baseName = path.basename(absTarget);
+    if (!isCloudcutTerraformFile(baseName)) {
+      throw new Error(`INVALID_TARGET: Unsupported file "${baseName}". Expected .tf, .tf.json, .tfvars, or .tfvars.json.`);
+    }
+    const { content, bytes } = readRegularFileNoFollow(absTarget, baseName, CLOUDCUT_MAX_FILE_BYTES);
+    totalBytes += bytes;
+    files.push({ path: baseName, content });
+    return { files, totalBytes };
+  }
+
+  if (!targetStat.isDirectory()) {
+    throw new Error(`INVALID_TARGET: "${rawTarget}" is neither a regular file nor a directory.`);
+  }
+
+  const rootReal = fs.realpathSync(absTarget);
+
+  function walkDir(curDir) {
+    const entries = fs.readdirSync(curDir).sort();
+    for (const name of entries) {
+      const full = path.join(curDir, name);
+      const rel = path.relative(absTarget, full).split(path.sep).join('/');
+      if (!rel || rel.split('/').includes('..') || path.isAbsolute(rel)) {
+        throw new Error(`PATH_TRAVERSAL_BLOCKED: Refusing path escaping scan root: "${rel}".`);
+      }
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) {
+        throw new Error(`SYMLINK_REFUSED: Refusing symlink "${rel}" encountered during CloudCut Terraform scan.`);
+      }
+      if (st.isDirectory()) {
+        if (CLOUDCUT_SKIP_DIRS.has(name)) continue;
+        const dirReal = fs.realpathSync(full);
+        if (dirReal !== rootReal && !dirReal.startsWith(rootReal + path.sep)) {
+          throw new Error(`PATH_TRAVERSAL_BLOCKED: Directory "${rel}" resolves outside scan root.`);
+        }
+        walkDir(full);
+        continue;
+      }
+      if (st.isFile() && isCloudcutTerraformFile(name)) {
+        const fileReal = fs.realpathSync(full);
+        if (fileReal !== rootReal && !fileReal.startsWith(rootReal + path.sep)) {
+          throw new Error(`PATH_TRAVERSAL_BLOCKED: File "${rel}" resolves outside scan root.`);
+        }
+        const { content, bytes } = readRegularFileNoFollow(full, rel, CLOUDCUT_MAX_FILE_BYTES);
+        if (totalBytes + bytes > CLOUDCUT_MAX_PROJECT_BYTES) {
+          throw new Error(
+            `PROJECT_TOO_LARGE: Terraform project exceeds 1 MiB (${CLOUDCUT_MAX_PROJECT_BYTES} bytes) aggregate cap at "${rel}".`
+          );
+        }
+        totalBytes += bytes;
+        files.push({ path: rel, content });
+      }
+    }
+  }
+
+  walkDir(absTarget);
+
+  if (files.length === 0) {
+    throw new Error(`NO_TERRAFORM_FILES: No .tf, .tf.json, .tfvars, or .tfvars.json files found in "${rawTarget}".`);
+  }
+
+  return { files, totalBytes };
+}
+
+function parseCloudcutScanArgs(rawArgs) {
+  let target = '';
+  const flagTokens = [];
+  for (let i = 0; i < rawArgs.length; i++) {
+    const tok = rawArgs[i];
+    if (tok.startsWith('--')) {
+      flagTokens.push(tok);
+      const eqIdx = tok.indexOf('=');
+      if (eqIdx === -1 && (tok === '--severity' || tok === '--base-url')) {
+        if (i + 1 < rawArgs.length) {
+          flagTokens.push(rawArgs[++i]);
+        }
+      }
+    } else if (!target) {
+      target = tok;
+    } else {
+      throw new Error(`Unexpected argument "${tok}". Usage: dexmond cloudcut-scan <dir-or-file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]`);
+    }
+  }
+  const flags = parseFlagArgs(flagTokens, {
+    valueFlags: ['--severity', '--base-url'],
+    boolFlags: ['--sign-receipt', '--json'],
+  });
+  const severity = String(flags['--severity'] || 'low').trim().toLowerCase();
+  if (!CLOUDCUT_VALID_SEVERITIES.has(severity)) {
+    throw new Error(`Invalid --severity "${severity}". Expected one of: low, medium, high, critical.`);
+  }
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  return {
+    target,
+    severity,
+    signReceipt: Boolean(flags['--sign-receipt']),
+    asJson: Boolean(flags['--json']),
+    baseUrl,
+  };
+}
+
+async function runCloudcutScan(rawArgs, apiKey) {
+  const opts = parseCloudcutScanArgs(rawArgs);
+  const { files, totalBytes } = collectCloudcutTerraformFiles(opts.target);
+  const unified = new DexmondUnifiedClient({
+    apiKey,
+    baseUrl: opts.baseUrl,
+  });
+  const result = await unified.cloudcutTerraformScan(
+    {
+      terraform_files: files,
+      severity_threshold: opts.severity,
+      include_remediation_diffs: true,
+      sign_receipt: opts.signReceipt,
+    },
+    { signReceipt: opts.signReceipt }
+  );
+
+  if (opts.asJson) {
+    out(result);
+    return;
+  }
+
+  const summary = result?.summary || {};
+  const bySev = summary.by_severity || {};
+  process.stdout.write(
+    `Dexmond CloudCut Terraform v2 Scan — ${result?.scan_id || '(unknown)'} (${files.length} file(s), ${totalBytes} bytes)\n`
+  );
+  process.stdout.write(
+    `Findings: ${summary.total_findings ?? 0} `
+    + `(critical=${bySev.critical ?? 0}, high=${bySev.high ?? 0}, medium=${bySev.medium ?? 0}, low=${bySev.low ?? 0}) | `
+    + `Active Attack Paths: ${summary.active_attack_paths ?? 0} | `
+    + `Threshold (${summary.severity_threshold || opts.severity}): ${summary.threshold_exceeded ? 'EXCEEDED' : 'PASS'}\n`
+  );
+  if (result?.proof_receipt?.signature_alg) {
+    process.stdout.write(`Proof Receipt: ${result.proof_receipt.signature_alg} (${result.proof_receipt.proof_key_id || 'signed'})\n`);
+  }
+  const findings = Array.isArray(result?.findings) ? result.findings : [];
+  if (findings.length > 0) {
+    const rows = findings.map((f) => [
+      String(f.severity || '-').toUpperCase(),
+      String(f.rule_id || f.id || '-'),
+      String(f.resource || f.file || '-'),
+      String(f.title || f.message || '-'),
+    ]);
+    process.stdout.write('\n' + formatTable(['SEVERITY', 'RULE', 'RESOURCE', 'TITLE'], rows) + '\n');
+  }
+}
+
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(`Dexmond CLI v${CLI_VERSION} — Operational Infrastructure for AI Agents
@@ -920,6 +1157,8 @@ Setup & Diagnostics:
   dexmond install-mcp              Print Claude / Cursor / Antigravity MCP JSON
 
 Security & Forensics:
+  dexmond cloudcut-scan <dir|file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]
+                                   CloudCut Terraform Security Engine v2 multi-file IaC & attack-path scanner
   dexmond dlp "<text|file>"        Shield DLP & GDPR PII secret scanner
   dexmond prompt-guard "<text>"    Shield AI prompt injection firewall
   dexmond domain <example.com>     External TLS / DNS / security header grader
@@ -957,6 +1196,13 @@ Jobs & Universal Caller:
   if (cmd === 'probe') {
     const healthy = await runProbe(args);
     if (!healthy) process.exitCode = 1;
+    return;
+  }
+
+  if (cmd === 'cloudcut-scan') {
+    const savedCfg = readConfig();
+    const apiKey = process.env.DEXMOND_API_KEY || savedCfg.apiKey || '';
+    await runCloudcutScan(args, apiKey);
     return;
   }
 
@@ -1066,6 +1312,11 @@ Jobs & Universal Caller:
 }
 
 main().catch((err) => {
-  console.error(JSON.stringify({ ok: false, error: err.message, status: err.status || 1 }, null, 2));
+  let msg = String(err?.message || err);
+  const envKey = process.env.DEXMOND_API_KEY || '';
+  if (envKey.length >= 8 && msg.includes(envKey)) {
+    msg = msg.split(envKey).join('[REDACTED]');
+  }
+  console.error(JSON.stringify({ ok: false, error: msg, status: err.status || 1 }, null, 2));
   process.exit(1);
 });

@@ -1,6 +1,11 @@
 import type {
   ApkInspectParams,
   BillingEconomicsResponse,
+  CloudcutScanOptions,
+  CloudcutSeverityThreshold,
+  CloudcutTerraformFile,
+  CloudcutTerraformScanParams,
+  CloudcutTerraformScanResponse,
   DexmondUnifiedClient,
   DiscoverModulesOptions,
   DroneMissionValidateParams,
@@ -128,16 +133,24 @@ export class DexmondClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  cloudcutTerraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
+  getCloudcutScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'> & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
 }
 export default DexmondClient;
 
 export {
   DEFAULT_UNIFIED_BASE_URL,
   DEFAULT_COMMERCE_BASE_URL,
+  CLOUDCUT_SCAN_ID_RE,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,
   getBillingEconomics,
+  type CloudcutSeverityThreshold,
+  type CloudcutTerraformFile,
+  type CloudcutTerraformScanParams,
+  type CloudcutScanOptions,
+  type CloudcutTerraformScanResponse,
   type UnifiedToolFormat,
   type UnifiedServiceTier,
   type DiscoverModulesOptions,

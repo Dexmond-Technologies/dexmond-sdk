@@ -2,7 +2,7 @@
 /**
  * Official Dexmond Technologies MCP Server v2.8.0 (Zero-Dependency stdio JSON-RPC 2.0)
  * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 44 live api.dexmond.com/mcp tools)
- * + Legacy Aliases & Local Loopback Edge Bridges (71 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
+ * + Legacy Aliases & Local Loopback Edge Bridges (72 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
  * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
@@ -2526,6 +2526,73 @@ const TOOLS = [
       "additionalProperties": true
     }
   },
+  {
+    name: 'dexmond_cloudcut_terraform_scan',
+    service: 'cloudcut',
+    operation: 'terraform_scan',
+    unifiedDirectPath: '/v1/cloudcut/terraform/scan',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    description: '[E-04 | CloudCut v2] Multi-Cloud Terraform Security Engine (POST /v1/cloudcut/terraform/scan): Deterministic HCL2 (.tf), .tf.json, and multi-file Terraform security scanner with AWS/Azure/GCP CIS/NIST/OWASP rules, minimum-cost attack-path remediation solver, in-memory re-scan verified HCL diffs, and optional ML-DSA-65 compliance receipts (read-only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        terraform_hcl: {
+          type: 'string',
+          description: 'Raw Terraform HCL2 (.tf) configuration text to scan.',
+        },
+        terraform_json: {
+          description: 'Terraform JSON (.tf.json) string or object to scan.',
+        },
+        terraform_files: {
+          type: 'array',
+          items: {
+            type: 'object',
+            required: ['path', 'content'],
+            properties: {
+              path: { type: 'string', description: 'Relative Terraform file path (.tf, .tf.json, .tfvars, .tfvars.json).' },
+              content: { type: 'string', description: 'UTF-8 file contents (max 256 KiB per file).' },
+            },
+          },
+          description: 'Multi-file Terraform project array of { path, content } objects (max 1 MiB aggregate).',
+        },
+        variables: {
+          type: 'object',
+          description: 'Optional Terraform input variable overrides.',
+        },
+        include_remediation_diffs: {
+          type: 'boolean',
+          description: 'Include in-memory re-scan verified unified HCL remediation diffs.',
+        },
+        severity_threshold: {
+          type: 'string',
+          enum: ['low', 'medium', 'high', 'critical'],
+          description: 'Minimum severity threshold for violation evaluation.',
+        },
+        max_paths: {
+          type: 'integer',
+          description: 'Maximum number of attack paths to enumerate.',
+        },
+        max_budget: {
+          type: 'number',
+          description: 'Optional maximum remediation cost budget for the min-cut solver.',
+        },
+        kubernetes_yaml: {
+          type: 'string',
+          description: 'Optional companion Kubernetes YAML manifest to include in the attack graph.',
+        },
+        sign_receipt: {
+          type: 'boolean',
+          description: 'Request a post-quantum ML-DSA-65 + Ed25519 compliance receipt.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
 
   // --- LOCAL LOOPBACK EDGE AGENT BRIDGES (SELF-HOSTED ON 127.0.0.1) ---
   {
@@ -2814,6 +2881,45 @@ async function invokeDexmond(tool, args) {
     };
   }
   const idem = 'mcp-' + crypto.randomBytes(10).toString('hex');
+  if (tool.unifiedDirectPath) {
+    if (tool.name === 'dexmond_cloudcut_terraform_scan') {
+      const a = args && typeof args === 'object' ? args : {};
+      const hasHcl = typeof a.terraform_hcl === 'string' && a.terraform_hcl.trim().length > 0;
+      const hasJson = (typeof a.terraform_json === 'string' && a.terraform_json.trim().length > 0)
+        || (a.terraform_json && typeof a.terraform_json === 'object' && !Array.isArray(a.terraform_json) && Object.keys(a.terraform_json).length > 0);
+      const hasFiles = Array.isArray(a.terraform_files) && a.terraform_files.length > 0;
+      if (!hasHcl && !hasJson && !hasFiles) {
+        return {
+          isError: true,
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: false,
+              error: 'MISSING_TERRAFORM_INPUT',
+              message: 'dexmond_cloudcut_terraform_scan requires at least one of terraform_hcl, terraform_json, or terraform_files.',
+            }, null, 2),
+          }],
+        };
+      }
+    }
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Dexmond-Key': API_KEY,
+      'X-API-Key': API_KEY,
+      'Idempotency-Key': idem,
+    };
+    const res = await fetch(`${UNIFIED_API_URL}${tool.unifiedDirectPath}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(args || {}),
+    });
+    const text = await res.text();
+    const parsed = parseJsonOrNull(text);
+    return {
+      isError: !res.ok || (parsed && parsed.ok === false),
+      content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : text }],
+    };
+  }
   if (tool.unifiedServiceId) {
     const headers = {
       'Content-Type': 'application/json',
@@ -2934,8 +3040,8 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (71 Tools)',
-    description: 'Live JSON catalog of all 71 annotated tools (all 44 live api.dexmond.com/mcp Unified API tools including SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Sentinel, MIE, AUTODRONE, ATLAS, plus legacy aliases & local loopback edge bridges).',
+    name: 'Dexmond MCP Tool Catalog (72 Tools)',
+    description: 'Live JSON catalog of all 72 annotated tools (all 44 live api.dexmond.com/mcp Unified API tools including SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Sentinel, MIE, AUTODRONE, ATLAS, CloudCut Terraform v2, plus legacy aliases & local loopback edge bridges).',
     mimeType: 'application/json',
   },
   {

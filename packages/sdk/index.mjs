@@ -230,6 +230,16 @@ export class DexmondClient {
     return this.unified(opts).compileSentinelPolicy(params, opts);
   }
 
+  /** CloudCut Terraform Security Engine v2 (`POST /v1/cloudcut/terraform/scan`). */
+  async cloudcutTerraformScan(params, opts = {}) {
+    return this.unified(opts).cloudcutTerraformScan(params, opts);
+  }
+
+  /** Retrieve a tenant-isolated CloudCut Terraform v2 scan (`GET /v1/cloudcut/scans/:scanId`). */
+  async getCloudcutScan(scanId, opts = {}) {
+    return this.unified(opts).getCloudcutScan(scanId, opts);
+  }
+
   async call(service, operation, input = {}, opts = {}) {
     const idemKey = opts.idempotencyKey || ('dxsdk-' + crypto.randomBytes(12).toString('hex'));
     const body = JSON.stringify({
@@ -300,6 +310,7 @@ export default DexmondClient;
 export {
   DEFAULT_UNIFIED_BASE_URL,
   DEFAULT_COMMERCE_BASE_URL,
+  CLOUDCUT_SCAN_ID_RE,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,

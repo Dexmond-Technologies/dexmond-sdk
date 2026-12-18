@@ -34,6 +34,154 @@ _OPENAI_DATA_METHODS = frozenset({"GET", "POST", "DELETE"})
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _ENCODED_TRAVERSAL_RE = re.compile(r"%2e%2e|%2f|%5c", re.IGNORECASE)
 _ENCODED_SEG_RE = re.compile(r"%2e|%2f|%5c", re.IGNORECASE)
+CLOUDCUT_SCAN_ID_RE = re.compile(r"\Acc_tf_[0-9a-f]{16}\Z")
+CLOUDCUT_VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _validate_cloudcut_scan_id(scan_id: str) -> str:
+    if not isinstance(scan_id, str) or not CLOUDCUT_SCAN_ID_RE.fullmatch(scan_id):
+        raise ValueError("Invalid CloudCut scan_id: expected exact format cc_tf_<16 lowercase hex chars>.")
+    return scan_id
+
+
+def _build_cloudcut_terraform_payload(
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    terraform_hcl: Optional[str] = None,
+    terraform_json: Optional[Any] = None,
+    terraform_files: Optional[List[Dict[str, str]]] = None,
+    variables: Optional[Dict[str, Any]] = None,
+    include_remediation_diffs: Optional[bool] = None,
+    severity_threshold: Optional[str] = None,
+    max_paths: Optional[int] = None,
+    max_budget: Optional[float] = None,
+    kubernetes_yaml: Optional[str] = None,
+    sign_receipt: Optional[bool] = None,
+) -> Dict[str, Any]:
+    merged: Dict[str, Any] = {}
+    if params is not None:
+        if not isinstance(params, dict):
+            raise ValueError("CloudCut Terraform scan params must be a dict.")
+        merged.update(params)
+
+    overrides: Dict[str, Any] = {
+        "terraform_hcl": terraform_hcl,
+        "terraform_json": terraform_json,
+        "terraform_files": terraform_files,
+        "variables": variables,
+        "include_remediation_diffs": include_remediation_diffs,
+        "severity_threshold": severity_threshold,
+        "max_paths": max_paths,
+        "max_budget": max_budget,
+        "kubernetes_yaml": kubernetes_yaml,
+        "sign_receipt": sign_receipt,
+    }
+    for k, v in overrides.items():
+        if v is not None:
+            merged[k] = v
+
+    payload: Dict[str, Any] = {}
+    has_tf_input = False
+
+    hcl_val = merged.get("terraform_hcl")
+    if hcl_val is not None:
+        if not isinstance(hcl_val, str):
+            raise ValueError("terraform_hcl must be a string.")
+        if hcl_val.strip():
+            payload["terraform_hcl"] = hcl_val
+            has_tf_input = True
+
+    tf_json = merged.get("terraform_json")
+    if tf_json is not None:
+        if isinstance(tf_json, str):
+            if tf_json.strip():
+                payload["terraform_json"] = tf_json
+                has_tf_input = True
+        elif isinstance(tf_json, dict):
+            if tf_json:
+                payload["terraform_json"] = tf_json
+                has_tf_input = True
+        else:
+            raise ValueError("terraform_json must be a JSON string or dict.")
+
+    tf_files = merged.get("terraform_files")
+    if tf_files is not None:
+        if not isinstance(tf_files, list):
+            raise ValueError("terraform_files must be a list of {'path': str, 'content': str} dicts.")
+        clean_files: List[Dict[str, str]] = []
+        for entry in tf_files:
+            if not isinstance(entry, dict):
+                raise ValueError("Each terraform_files entry must be a dict with 'path' and 'content'.")
+            epath = entry.get("path")
+            econtent = entry.get("content")
+            if not isinstance(epath, str) or not epath.strip() or not isinstance(econtent, str):
+                raise ValueError("Each terraform_files entry requires string 'path' and string 'content'.")
+            p = epath.strip()
+            segs = re.split(r"[\\/]", p)
+            if (
+                _has_control_chars(p)
+                or p.startswith("/")
+                or p.startswith("\\")
+                or _WIN_DRIVE_RE.match(p)
+                or ".." in segs
+            ):
+                raise ValueError(f'Invalid terraform_files path "{p}": path traversal or absolute path rejected.')
+            clean_files.append({"path": p, "content": econtent})
+        if clean_files:
+            payload["terraform_files"] = clean_files
+            has_tf_input = True
+
+    if not has_tf_input:
+        raise ValueError(
+            "CloudCut Terraform scan requires at least one Terraform input: "
+            "terraform_hcl, terraform_json, or terraform_files."
+        )
+
+    vars_val = merged.get("variables")
+    if vars_val is not None:
+        if not isinstance(vars_val, dict):
+            raise ValueError("variables must be a dict.")
+        payload["variables"] = vars_val
+
+    if "include_remediation_diffs" in merged and merged["include_remediation_diffs"] is not None:
+        payload["include_remediation_diffs"] = bool(merged["include_remediation_diffs"])
+
+    sev_val = merged.get("severity_threshold")
+    if sev_val is not None:
+        sev = str(sev_val).strip().lower()
+        if sev not in CLOUDCUT_VALID_SEVERITIES:
+            raise ValueError(
+                f'Invalid severity_threshold "{sev_val}". Expected one of: low, medium, high, critical.'
+            )
+        payload["severity_threshold"] = sev
+
+    mp_val = merged.get("max_paths")
+    if mp_val is not None:
+        if isinstance(mp_val, bool) or not isinstance(mp_val, int) or mp_val <= 0:
+            raise ValueError("max_paths must be a positive integer.")
+        payload["max_paths"] = mp_val
+
+    mb_val = merged.get("max_budget")
+    if mb_val is not None:
+        if isinstance(mb_val, bool) or not isinstance(mb_val, (int, float)) or mb_val < 0:
+            raise ValueError("max_budget must be a non-negative number.")
+        payload["max_budget"] = mb_val
+
+    k8s_val = merged.get("kubernetes_yaml")
+    if k8s_val is not None:
+        if not isinstance(k8s_val, str):
+            raise ValueError("kubernetes_yaml must be a string.")
+        if k8s_val.strip():
+            payload["kubernetes_yaml"] = k8s_val
+
+    sr_val = merged.get("sign_receipt")
+    if sr_val is True:
+        payload["sign_receipt"] = True
+    elif sr_val is False:
+        payload["sign_receipt"] = False
+
+    return payload
 
 
 def _has_control_chars(value: str) -> bool:
@@ -500,6 +648,70 @@ class DexmondUnifiedClient:
         if max_budget is not None:
             params["max_budget"] = max_budget
         return self.execute("E-04", params, sign_receipt=sign_receipt)
+
+    def cloudcut_terraform_scan(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        terraform_hcl: Optional[str] = None,
+        terraform_json: Optional[Any] = None,
+        terraform_files: Optional[List[Dict[str, str]]] = None,
+        variables: Optional[Dict[str, Any]] = None,
+        include_remediation_diffs: Optional[bool] = None,
+        severity_threshold: Optional[str] = None,
+        max_paths: Optional[int] = None,
+        max_budget: Optional[float] = None,
+        kubernetes_yaml: Optional[str] = None,
+        sign_receipt: Optional[bool] = None,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Run CloudCut Multi-Cloud Terraform Security Engine v2 (`POST /v1/cloudcut/terraform/scan`).
+
+        Validates that at least one Terraform input (`terraform_hcl`, `terraform_json`,
+        or `terraform_files`) is provided before sending the request.
+        """
+        payload = _build_cloudcut_terraform_payload(
+            params,
+            terraform_hcl=terraform_hcl,
+            terraform_json=terraform_json,
+            terraform_files=terraform_files,
+            variables=variables,
+            include_remediation_diffs=include_remediation_diffs,
+            severity_threshold=severity_threshold,
+            max_paths=max_paths,
+            max_budget=max_budget,
+            kubernetes_yaml=kubernetes_yaml,
+            sign_receipt=sign_receipt,
+        )
+        headers = _sanitize_extra_headers(extra_headers)
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        return self._request(
+            "POST",
+            f"{self.base_url}/v1/cloudcut/terraform/scan",
+            body=payload,
+            extra_headers=headers or None,
+        )
+
+    def get_cloudcut_scan(
+        self,
+        scan_id: str,
+        *,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Retrieve a tenant-isolated CloudCut Terraform v2 scan (`GET /v1/cloudcut/scans/{scan_id}`).
+
+        Strictly validates `^cc_tf_[0-9a-f]{16}$` client-side to prevent path injection.
+        """
+        valid_id = _validate_cloudcut_scan_id(scan_id)
+        headers = _sanitize_extra_headers(extra_headers)
+        encoded = urllib.parse.quote(valid_id, safe="")
+        return self._request(
+            "GET",
+            f"{self.base_url}/v1/cloudcut/scans/{encoded}",
+            extra_headers=headers or None,
+        )
 
     def execute(
         self,

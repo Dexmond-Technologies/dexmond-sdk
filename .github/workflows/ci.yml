@@ -70,8 +70,9 @@ jobs:
           node scripts/test_unified_openai_spacexsi.mjs
           node scripts/test_unified_claude_gemini.mjs
           node scripts/test_sdk_cli.mjs
+          node scripts/test_cloudcut_v2.mjs
 
-      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (71 tools incl. all 44 live Unified API tools, 4 prompts, 3 resources)
+      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (72 tools incl. all 44 live Unified API tools & CloudCut v2, 4 prompts, 3 resources)
         run: |
           node --check packages/mcp-server/index.mjs
           (cd packages/mcp-server && npm pack --dry-run)
@@ -129,6 +130,7 @@ jobs:
           python scripts/test_unified_openai_spacexsi.py
           python scripts/test_unified_claude_gemini.py
           python scripts/test_python_cli_and_url_guard.py
+          python scripts/test_cloudcut_v2.py
           cd packages/python-sdk
           python -m pip install --upgrade pip build twine
           python -m build
