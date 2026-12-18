@@ -71,6 +71,7 @@ jobs:
           node scripts/test_unified_claude_gemini.mjs
           node scripts/test_sdk_cli.mjs
           node scripts/test_cloudcut_v2.mjs
+          node scripts/test_cloudcut_b7114_security.mjs
 
       - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (72 tools incl. all 44 live Unified API tools & CloudCut v2, 4 prompts, 3 resources)
         run: |
@@ -131,6 +132,7 @@ jobs:
           python scripts/test_unified_claude_gemini.py
           python scripts/test_python_cli_and_url_guard.py
           python scripts/test_cloudcut_v2.py
+          python scripts/test_cloudcut_b7114_security.py
           cd packages/python-sdk
           python -m pip install --upgrade pip build twine
           python -m build

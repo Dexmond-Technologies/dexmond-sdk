@@ -38,7 +38,16 @@ VALID_MODEL_PROVIDERS = frozenset({"all", "openai", "anthropic", "gemini", "spac
 CLOUDCUT_VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
 CLOUDCUT_MAX_FILE_BYTES = 256 * 1024
 CLOUDCUT_MAX_PROJECT_BYTES = 1024 * 1024
+CLOUDCUT_MAX_FILES = 128
+CLOUDCUT_MAX_WALK_DEPTH = 32
 CLOUDCUT_SKIP_DIRS = frozenset({".git", "node_modules", ".terraform", "vendor", "dist", "build", ".venv", "venv"})
+_ANSI_ESCAPE_RE = re.compile(r"(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_])")
+_CTRL_TERM_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _sanitize_terminal(value: Any) -> str:
+    text = _ANSI_ESCAPE_RE.sub("", str(value if value is not None else ""))
+    return _CTRL_TERM_RE.sub(" ", text)
 
 
 def _is_number(value: Any) -> bool:
@@ -46,17 +55,18 @@ def _is_number(value: Any) -> bool:
 
 
 def _format_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
-    str_rows = [[str(r[idx] if idx < len(r) and r[idx] is not None else "") for idx in range(len(headers))] for r in rows]
+    safe_headers = [_sanitize_terminal(h) for h in headers]
+    str_rows = [[_sanitize_terminal(r[idx] if idx < len(r) and r[idx] is not None else "") for idx in range(len(safe_headers))] for r in rows]
     widths = [
         max([len(h)] + [len(r[idx]) for r in str_rows])
-        for idx, h in enumerate(headers)
+        for idx, h in enumerate(safe_headers)
     ]
 
     def _pad(cols: Sequence[str]) -> str:
-        return "  ".join(cols[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+        return "  ".join(cols[idx].ljust(widths[idx]) for idx in range(len(safe_headers))).rstrip()
 
     sep = "  ".join("-" * w for w in widths)
-    lines = [_pad(list(headers)), sep, *(_pad(r) for r in str_rows)]
+    lines = [_pad(safe_headers), sep, *(_pad(r) for r in str_rows)]
     return "\n".join(lines)
 
 
@@ -893,8 +903,9 @@ def _is_cloudcut_tf_file(file_name: str) -> bool:
 
 def _read_regular_file_nofollow(file_path: str, label: str, max_bytes: int) -> Tuple[str, int]:
     no_follow = getattr(os, "O_NOFOLLOW", 0)
+    non_block = getattr(os, "O_NONBLOCK", 0)
     try:
-        fd = os.open(file_path, os.O_RDONLY | no_follow)
+        fd = os.open(file_path, os.O_RDONLY | no_follow | non_block)
     except OSError as exc:
         if exc.errno == errno.ELOOP:
             raise ValueError(f'SYMLINK_REFUSED: Refusing to read symlink "{label}".') from exc
@@ -933,6 +944,17 @@ def _collect_cloudcut_terraform_files(target_arg: str) -> Tuple[List[Dict[str, s
 
     if os.path.isabs(raw_target):
         abs_target = os.path.abspath(raw_target)
+        p_abs = Path(abs_target)
+        darwin_sys_links = (
+            {os.path.join(os.sep, d) for d in ("tmp", "var", "etc")} if sys.platform == "darwin" else set()
+        )
+        walk_p = Path(p_abs.anchor)
+        for seg in p_abs.parts[1:]:
+            walk_p = walk_p / seg
+            if str(walk_p) in darwin_sys_links:
+                continue
+            if os.path.islink(walk_p):
+                raise ValueError(f'SYMLINK_REFUSED: Refusing to traverse symlink "{seg}" in "{raw_target}".')
     else:
         cwd_real = os.path.realpath(os.getcwd())
         abs_target = os.path.abspath(os.path.join(cwd_real, raw_target))
@@ -979,8 +1001,12 @@ def _collect_cloudcut_terraform_files(target_arg: str) -> Tuple[List[Dict[str, s
 
     root_real = os.path.realpath(abs_target)
 
-    def _walk(cur_dir: str) -> None:
+    def _walk(cur_dir: str, depth: int = 0) -> None:
         nonlocal total_bytes
+        if depth > CLOUDCUT_MAX_WALK_DEPTH:
+            raise ValueError(
+                f"MAX_DEPTH_EXCEEDED: Directory tree exceeds maximum walk depth ({CLOUDCUT_MAX_WALK_DEPTH})."
+            )
         for name in sorted(os.listdir(cur_dir)):
             full = os.path.join(cur_dir, name)
             rel = os.path.relpath(full, abs_target).replace(os.sep, "/")
@@ -1007,9 +1033,13 @@ def _collect_cloudcut_terraform_files(target_arg: str) -> Tuple[List[Dict[str, s
                     ) from exc
                 if cpath != root_real:
                     raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Directory "{rel}" resolves outside scan root.')
-                _walk(full)
+                _walk(full, depth + 1)
                 continue
             if stat.S_ISREG(st.st_mode) and _is_cloudcut_tf_file(name):
+                if len(files) >= CLOUDCUT_MAX_FILES:
+                    raise ValueError(
+                        f"TOO_MANY_FILES: Terraform project exceeds maximum {CLOUDCUT_MAX_FILES} files cap."
+                    )
                 file_real = os.path.realpath(full)
                 try:
                     cpath = os.path.commonpath([root_real, file_real])
@@ -1026,7 +1056,7 @@ def _collect_cloudcut_terraform_files(target_arg: str) -> Tuple[List[Dict[str, s
                 total_bytes += nbytes
                 files.append({"path": rel, "content": content})
 
-    _walk(abs_target)
+    _walk(abs_target, 0)
 
     if not files:
         raise ValueError(
@@ -1089,20 +1119,23 @@ def _run_cloudcut_scan(
     summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
     by_sev = summary.get("by_severity") if isinstance(summary.get("by_severity"), dict) else {}
     print(
-        f"Dexmond CloudCut Terraform v2 Scan — {result.get('scan_id') or '(unknown)'} "
+        f"Dexmond CloudCut Terraform v2 Scan — {_sanitize_terminal(result.get('scan_id') or '(unknown)')} "
         f"({len(files)} file(s), {total_bytes} bytes)"
     )
     print(
-        f"Findings: {summary.get('total_findings', 0)} "
-        f"(critical={by_sev.get('critical', 0)}, high={by_sev.get('high', 0)}, "
-        f"medium={by_sev.get('medium', 0)}, low={by_sev.get('low', 0)}) | "
-        f"Active Attack Paths: {summary.get('active_attack_paths', 0)} | "
-        f"Threshold ({summary.get('severity_threshold') or sev}): "
+        f"Findings: {int(summary.get('total_findings', 0) or 0)} "
+        f"(critical={int(by_sev.get('critical', 0) or 0)}, high={int(by_sev.get('high', 0) or 0)}, "
+        f"medium={int(by_sev.get('medium', 0) or 0)}, low={int(by_sev.get('low', 0) or 0)}) | "
+        f"Active Attack Paths: {int(summary.get('active_attack_paths', 0) or 0)} | "
+        f"Threshold ({_sanitize_terminal(summary.get('severity_threshold') or sev)}): "
         f"{'EXCEEDED' if summary.get('threshold_exceeded') else 'PASS'}"
     )
     receipt = result.get("proof_receipt")
     if isinstance(receipt, dict) and receipt.get("signature_alg"):
-        print(f"Proof Receipt: {receipt['signature_alg']} ({receipt.get('proof_key_id') or 'signed'})")
+        print(
+            f"Proof Receipt: {_sanitize_terminal(receipt['signature_alg'])} "
+            f"({_sanitize_terminal(receipt.get('proof_key_id') or 'signed')})"
+        )
     findings = result.get("findings")
     if isinstance(findings, list) and findings:
         rows = [

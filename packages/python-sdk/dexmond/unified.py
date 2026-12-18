@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -14,6 +15,35 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from ._url import _validate_http_url
 from .errors import DexmondAPIError
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Fail-closed HTTP redirect handler (CWE-918 / CWE-522: never forward API keys across 3xx redirects)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise DexmondAPIError(
+            f"HTTP_REDIRECT_BLOCKED: Refusing HTTP {code} redirect to avoid forwarding credentials.",
+            status=int(code or 302),
+            payload={"error": "HTTP_REDIRECT_BLOCKED", "status": int(code or 302)},
+        )
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+_RESERVED_AUTH_HEADERS = frozenset({"x-dexmond-key", "x-api-key", "content-type"})
+_DEX_KEY_TOKEN_RE = re.compile(r"\b(dx_(?:live|test)_[A-Za-z0-9_-]{8,})\b")
+
+
+def _scrub_secret_obj(val: Any, api_key: str) -> Any:
+    if isinstance(val, str):
+        s = val
+        if api_key and len(api_key) >= 8 and api_key in s:
+            s = s.replace(api_key, "[REDACTED]")
+        return _DEX_KEY_TOKEN_RE.sub("[REDACTED]", s)
+    if isinstance(val, list):
+        return [_scrub_secret_obj(x, api_key) for x in val]
+    if isinstance(val, dict):
+        return {k: _scrub_secret_obj(v, api_key) for k, v in val.items()}
+    return val
 
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
@@ -164,8 +194,8 @@ def _build_cloudcut_terraform_payload(
 
     mb_val = merged.get("max_budget")
     if mb_val is not None:
-        if isinstance(mb_val, bool) or not isinstance(mb_val, (int, float)) or mb_val < 0:
-            raise ValueError("max_budget must be a non-negative number.")
+        if isinstance(mb_val, bool) or not isinstance(mb_val, (int, float)) or not math.isfinite(mb_val) or mb_val < 0:
+            raise ValueError("max_budget must be a non-negative finite number.")
         payload["max_budget"] = mb_val
 
     k8s_val = merged.get("kubernetes_yaml")
@@ -205,6 +235,8 @@ def _sanitize_extra_headers(extra_headers: Optional[Dict[str, str]]) -> Dict[str
         clean_name = _validate_header_string(k, "header name").strip()
         if not clean_name or not _HEADER_NAME_RE.match(clean_name):
             raise ValueError(f"Invalid HTTP header name: {clean_name}")
+        if clean_name.lower() in _RESERVED_AUTH_HEADERS:
+            continue
         out[clean_name] = _validate_header_string(v, clean_name)
     return out
 
@@ -277,7 +309,7 @@ def _http_get_json(url: str, timeout: float = 30.0) -> Dict[str, Any]:
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="replace")
@@ -477,7 +509,7 @@ class DexmondUnifiedClient:
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+        with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
 
     def get_mcp_scorecard(self, token: str) -> Dict[str, Any]:
@@ -685,13 +717,16 @@ class DexmondUnifiedClient:
             sign_receipt=sign_receipt,
         )
         headers = _sanitize_extra_headers(extra_headers)
-        if idempotency_key:
-            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        headers["Idempotency-Key"] = (
+            _validate_header_string(idempotency_key, "Idempotency-Key")
+            if idempotency_key
+            else f"cc-{secrets.token_hex(12)}"
+        )
         return self._request(
             "POST",
             f"{self.base_url}/v1/cloudcut/terraform/scan",
             body=payload,
-            extra_headers=headers or None,
+            extra_headers=headers,
         )
 
     def get_cloudcut_scan(
@@ -2117,7 +2152,7 @@ class DexmondUnifiedClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+            with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
                 parsed = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
@@ -2284,7 +2319,7 @@ class DexmondUnifiedClient:
         validated_url = _validate_http_url(url)
         req = urllib.request.Request(validated_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+            with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line.startswith("data:"):
@@ -2350,18 +2385,18 @@ class DexmondUnifiedClient:
             raise DexmondAPIError("Missing Dexmond API key. Set DEXMOND_API_KEY or pass api_key.", status=401)
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {
+            **_sanitize_extra_headers(extra_headers),
             "Content-Type": "application/json",
             "User-Agent": _USER_AGENT,
             "X-Dexmond-Key": self.api_key,
             "X-API-Key": self.api_key,
-            **(extra_headers or {}),
         }
         validated_url = _validate_http_url(url)
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
             req = urllib.request.Request(validated_url, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+                with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 raw = exc.read().decode("utf-8", errors="replace")
@@ -2378,10 +2413,16 @@ class DexmondUnifiedClient:
                     if isinstance(parsed, dict)
                     else f"Dexmond Unified API HTTP {exc.code}"
                 )
-                raise DexmondAPIError(str(msg), status=exc.code, payload=parsed or raw) from exc
+                raise DexmondAPIError(
+                    str(_scrub_secret_obj(str(msg), self.api_key)),
+                    status=exc.code,
+                    payload=_scrub_secret_obj(parsed or raw, self.api_key),
+                ) from exc
+            except DexmondAPIError:
+                raise
             except Exception as exc:
                 last_err = exc
                 if attempt >= self.max_retries:
-                    raise
+                    raise DexmondAPIError(str(_scrub_secret_obj(str(exc), self.api_key))) from exc
                 time.sleep(1.0)
-        raise DexmondAPIError(str(last_err or "Request failed"))
+        raise DexmondAPIError(str(_scrub_secret_obj(str(last_err or "Request failed"), self.api_key)))
