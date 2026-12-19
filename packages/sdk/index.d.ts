@@ -6,6 +6,11 @@ import type {
   CloudcutTerraformFile,
   CloudcutTerraformScanParams,
   CloudcutTerraformScanResponse,
+  ConnectorExecuteParams,
+  ConnectorRequestOptions,
+  ConnectorValidateParams,
+  ConnectorWebhookVerifyOptions,
+  ConnectorWebhookVerifyParams,
   DexmondUnifiedClient,
   DiscoverModulesOptions,
   DroneMissionValidateParams,
@@ -17,6 +22,7 @@ import type {
   GoogleSccExportPayload,
   GoogleVertexGenerateOptions,
   GoogleVertexGeneratePayload,
+  OrbitalLifetimeParams,
   PilotReleaseVerifyParams,
   SentinelPolicyCompileParams,
   UnifiedClientOptions,
@@ -94,7 +100,23 @@ export class DexmondClient {
     generate(input: Record<string, unknown>): Promise<DexmondResponse>;
     audit(sql: string): Promise<DexmondResponse>;
   };
-  elysium: { decayForecast(input: Record<string, unknown>): Promise<DexmondResponse> };
+  elysium: {
+    decayForecast(input: Record<string, unknown>): Promise<DexmondResponse>;
+    orbitalLifetime(params: OrbitalLifetimeParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  };
+  cloudcut: {
+    terraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
+    getScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'> & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
+  };
+  connectors: {
+    list(opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+    health(opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+    describe(provider: string, opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+    listConnections(opts?: Pick<ConnectorRequestOptions, 'extraHeaders'> & UnifiedClientOptions): Promise<Record<string, unknown>>;
+    validate(provider: string, params?: ConnectorValidateParams, opts?: ConnectorRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+    execute(provider: string, params: ConnectorExecuteParams, opts?: ConnectorRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+    verifyWebhook(provider: string, params: ConnectorWebhookVerifyParams, opts?: ConnectorWebhookVerifyOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  };
   law: { gdprScreen(text: string): Promise<DexmondResponse> };
   sentinel: { policyCompile(input: Record<string, unknown>): Promise<DexmondResponse> };
   intellidex: { analyze(input: Record<string, unknown>): Promise<DexmondResponse> };
@@ -146,6 +168,14 @@ export class DexmondClient {
   googleBigQueryAuditFormat(payload: GoogleBigQueryAuditFormatPayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   cloudcutTerraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
   getCloudcutScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'> & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
+  estimateOrbitalLifetime(params: OrbitalLifetimeParams, opts?: UnifiedExecuteOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  listConnectors(opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+  getConnectorsHealth(opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+  describeConnector(provider: string, opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+  listConnectorConnections(opts?: Pick<ConnectorRequestOptions, 'extraHeaders'> & UnifiedClientOptions): Promise<Record<string, unknown>>;
+  validateConnector(provider: string, params?: ConnectorValidateParams, opts?: ConnectorRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  executeConnector(provider: string, params: ConnectorExecuteParams, opts?: ConnectorRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  verifyConnectorWebhook(provider: string, params: ConnectorWebhookVerifyParams, opts?: ConnectorWebhookVerifyOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
 }
 export default DexmondClient;
 
@@ -154,6 +184,7 @@ export {
   DEFAULT_COMMERCE_BASE_URL,
   GOOGLE_VERTEX_EU_LOCATIONS,
   CLOUDCUT_SCAN_ID_RE,
+  CONNECTOR_PROVIDER_RE,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,
@@ -174,6 +205,12 @@ export {
   type CloudcutTerraformScanParams,
   type CloudcutScanOptions,
   type CloudcutTerraformScanResponse,
+  type OrbitalLifetimeParams,
+  type ConnectorValidateParams,
+  type ConnectorExecuteParams,
+  type ConnectorRequestOptions,
+  type ConnectorWebhookVerifyParams,
+  type ConnectorWebhookVerifyOptions,
   type UnifiedToolFormat,
   type UnifiedServiceTier,
   type DiscoverModulesOptions,

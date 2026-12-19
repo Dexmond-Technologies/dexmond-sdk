@@ -68,6 +68,22 @@ export class DexmondClient {
 
     this.elysium = {
       decayForecast: (input) => this.call('elysium', 'decay_forecast', input),
+      orbitalLifetime: (params, opts = {}) => this.estimateOrbitalLifetime(params, opts),
+    };
+
+    this.cloudcut = {
+      terraformScan: (params, opts = {}) => this.cloudcutTerraformScan(params, opts),
+      getScan: (scanId, opts = {}) => this.getCloudcutScan(scanId, opts),
+    };
+
+    this.connectors = {
+      list: (opts = {}) => this.listConnectors(opts),
+      health: (opts = {}) => this.getConnectorsHealth(opts),
+      describe: (provider, opts = {}) => this.describeConnector(provider, opts),
+      listConnections: (opts = {}) => this.listConnectorConnections(opts),
+      validate: (provider, params = {}, opts = {}) => this.validateConnector(provider, params, opts),
+      execute: (provider, params = {}, opts = {}) => this.executeConnector(provider, params, opts),
+      verifyWebhook: (provider, params = {}, opts = {}) => this.verifyConnectorWebhook(provider, params, opts),
     };
 
     this.law = {
@@ -265,6 +281,46 @@ export class DexmondClient {
     return this.unified(opts).getCloudcutScan(scanId, opts);
   }
 
+  /** I-10 (orbital-lifetime / Elysium SGP4) via Unified API v1.4. */
+  async estimateOrbitalLifetime(params, opts = {}) {
+    return this.unified(opts).estimateOrbitalLifetime(params, opts);
+  }
+
+  /** Public Third-Party Enterprise Connectors catalog (`GET /v1/connectors`). */
+  async listConnectors(opts = {}) {
+    return this.unified(opts).listConnectors();
+  }
+
+  /** Public Third-Party Connectors health (`GET /v1/connectors/health`). */
+  async getConnectorsHealth(opts = {}) {
+    return this.unified(opts).getConnectorsHealth();
+  }
+
+  /** Public Third-Party Connector contract (`GET /v1/connectors/:provider`). */
+  async describeConnector(provider, opts = {}) {
+    return this.unified(opts).describeConnector(provider);
+  }
+
+  /** Authenticated tenant connector connections (`GET /v1/connectors/connections`). */
+  async listConnectorConnections(opts = {}) {
+    return this.unified(opts).listConnectorConnections(opts);
+  }
+
+  /** I-31 (connector validate) via Unified API v1.4 (`POST /v1/connectors/:provider/validate`). */
+  async validateConnector(provider, params = {}, opts = {}) {
+    return this.unified(opts).validateConnector(provider, params, opts);
+  }
+
+  /** I-31 (connector execute) via Unified API v1.4 (`POST /v1/connectors/:provider/execute`). */
+  async executeConnector(provider, params = {}, opts = {}) {
+    return this.unified(opts).executeConnector(provider, params, opts);
+  }
+
+  /** I-32 (connector webhook HMAC verify) via Unified API v1.4 (`POST /v1/connectors/:provider/webhooks/verify`). */
+  async verifyConnectorWebhook(provider, params = {}, opts = {}) {
+    return this.unified(opts).verifyConnectorWebhook(provider, params, opts);
+  }
+
   async call(service, operation, input = {}, opts = {}) {
     const idemKey = opts.idempotencyKey || ('dxsdk-' + crypto.randomBytes(12).toString('hex'));
     const body = JSON.stringify({
@@ -337,6 +393,7 @@ export {
   DEFAULT_COMMERCE_BASE_URL,
   GOOGLE_VERTEX_EU_LOCATIONS,
   CLOUDCUT_SCAN_ID_RE,
+  CONNECTOR_PROVIDER_RE,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,

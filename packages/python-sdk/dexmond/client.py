@@ -128,6 +128,43 @@ class MieAPI(_Namespace):
         return self._call("deep_scan", payload)
 
 
+class _ClientCloudcutAPI:
+    def __init__(self, client: "DexmondClient") -> None:
+        self._client = client
+
+    def terraform_scan(self, params: Optional[Dict[str, Any]] = None, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.cloudcut_terraform_scan(params, **kwargs)
+
+    def get_scan(self, scan_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.get_cloudcut_scan(scan_id, **kwargs)
+
+
+class _ClientConnectorsAPI:
+    def __init__(self, client: "DexmondClient") -> None:
+        self._client = client
+
+    def list(self) -> Dict[str, Any]:
+        return self._client.list_connectors()
+
+    def health(self) -> Dict[str, Any]:
+        return self._client.get_connectors_health()
+
+    def describe(self, provider: str) -> Dict[str, Any]:
+        return self._client.describe_connector(provider)
+
+    def list_connections(self, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.list_connector_connections(**kwargs)
+
+    def validate(self, provider: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.validate_connector(provider, **kwargs)
+
+    def execute(self, provider: str, action: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.execute_connector(provider, action, **kwargs)
+
+    def verify_webhook(self, provider: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.verify_connector_webhook(provider, **kwargs)
+
+
 class DexmondClient:
     """Zero-dependency client for https://dexmond.com/api/v1/commerce.php."""
 
@@ -152,6 +189,8 @@ class DexmondClient:
         self.shield = ShieldAPI(self, "shield")
         self.cyphernight = CypherNightAPI(self, "cyphernight")
         self.mie = MieAPI(self, "mie")
+        self.cloudcut = _ClientCloudcutAPI(self)
+        self.connectors = _ClientConnectorsAPI(self)
 
     def status(self) -> Dict[str, Any]:
         url = _validate_http_url(f"{self.base_url}/api/status.php")
@@ -352,6 +391,38 @@ class DexmondClient:
     def get_cloudcut_scan(self, scan_id: str, **kwargs: Any) -> Dict[str, Any]:
         """Retrieve a tenant-isolated CloudCut Terraform v2 scan (`GET /v1/cloudcut/scans/{scan_id}`)."""
         return self.unified().get_cloudcut_scan(scan_id, **kwargs)
+
+    def estimate_orbital_lifetime(self, **kwargs: Any) -> Dict[str, Any]:
+        """I-10: Elysium Orbital Lifetime Estimate (SGP4) via Unified API v1.4."""
+        return self.unified().estimate_orbital_lifetime(**kwargs)
+
+    def list_connectors(self) -> Dict[str, Any]:
+        """Public catalog of supported Third-Party Enterprise Connectors (`GET /v1/connectors`)."""
+        return self.unified().list_connectors()
+
+    def get_connectors_health(self) -> Dict[str, Any]:
+        """Public health & circuit-breaker status for connectors (`GET /v1/connectors/health`)."""
+        return self.unified().get_connectors_health()
+
+    def describe_connector(self, provider: str) -> Dict[str, Any]:
+        """Public contract for one connector provider (`GET /v1/connectors/{provider}`)."""
+        return self.unified().describe_connector(provider)
+
+    def list_connector_connections(self, **kwargs: Any) -> Dict[str, Any]:
+        """List authenticated tenant's encrypted connector connections (`GET /v1/connectors/connections`)."""
+        return self.unified().list_connector_connections(**kwargs)
+
+    def validate_connector(self, provider: str, **kwargs: Any) -> Dict[str, Any]:
+        """I-31: Validate customer-BYOK connector credentials (`POST /v1/connectors/{provider}/validate`)."""
+        return self.unified().validate_connector(provider, **kwargs)
+
+    def execute_connector(self, provider: str, action: str, **kwargs: Any) -> Dict[str, Any]:
+        """I-31: Execute a customer-BYOK connector action (`POST /v1/connectors/{provider}/execute`)."""
+        return self.unified().execute_connector(provider, action, **kwargs)
+
+    def verify_connector_webhook(self, provider: str, **kwargs: Any) -> Dict[str, Any]:
+        """I-32: Timing-safe connector webhook verification (`POST /v1/connectors/{provider}/webhooks/verify`)."""
+        return self.unified().verify_connector_webhook(provider, **kwargs)
 
     def _request(
         self,

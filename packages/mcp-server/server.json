@@ -1,8 +1,8 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.dexmond/dexmond-mcp",
-  "title": "Dexmond MCP Server (75 Tools — Unified API + Google Cloud M4 + Edge Bridges)",
-  "description": "Zero-dependency MCP server: 75 tools (44 Unified API tools + 4 Google Cloud M4 read-only tools + legacy & bridges).",
+  "title": "Dexmond MCP Server (79 Tools — Unified API + CloudCut v2 + Google Cloud M4 + Edge Bridges)",
+  "description": "Zero-dependency MCP server: 79 tools (47 Unified API tools incl. I-10/I-31/I-32 + CloudCut v2 + 4 Google Cloud M4 read-only tools + legacy & bridges).",
   "version": "2.8.0",
   "websiteUrl": "https://dexmond.com/integrations.html",
   "repository": {
@@ -87,7 +87,7 @@
         "pricing": "https://dexmond.com/pricing.html",
         "trustCenter": "https://dexmond.com/security-trust.html",
         "license": "MIT",
-        "toolCount": 75,
+        "toolCount": 79,
         "remoteToolCount": 44,
         "protocolVersion": "2025-06-18"
       }

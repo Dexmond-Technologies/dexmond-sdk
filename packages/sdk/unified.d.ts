@@ -74,6 +74,68 @@ export function validateSafeBaseUrl(rawUrl: string, flagName?: string): string;
 export function resolvePinnedUrl(baseUrl: string, requestPath: string): string;
 
 export const CLOUDCUT_SCAN_ID_RE: RegExp;
+export const CONNECTOR_PROVIDER_RE: RegExp;
+
+export interface OrbitalLifetimeParams {
+  norad_id?: number;
+  line1?: string;
+  line2?: string;
+  duration_days?: number;
+}
+
+export interface ConnectorValidateParams {
+  connection_id?: string;
+  params?: Record<string, unknown>;
+  dry_run?: boolean;
+  sign_receipt?: boolean;
+}
+
+export interface ConnectorExecuteParams {
+  action: string;
+  connection_id?: string;
+  params?: Record<string, unknown>;
+  dry_run?: boolean;
+  sign_receipt?: boolean;
+}
+
+export interface ConnectorRequestOptions {
+  /** Customer-owned BYOK/OAuth2 credentials sent strictly in the `X-Connector-Credentials` header (never in URL or body; omitted on `dryRun`). */
+  connectorCredentials?: Record<string, unknown> | string;
+  /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`) for destructive connector actions. */
+  confirmAction?: boolean;
+  /** Single-use per-call MCP confirmation binding (`X-Dexmond-Confirm-Call: <jsonrpc_id>:<tool_name>`). */
+  confirmCall?: string;
+  /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
+  dryRun?: boolean;
+  /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
+  signReceipt?: boolean;
+  /** Idempotency key sent in `Idempotency-Key` header. */
+  idempotencyKey?: string;
+  /** Additional validated HTTP headers. */
+  extraHeaders?: Record<string, string>;
+}
+
+export interface ConnectorWebhookVerifyParams {
+  headers: Record<string, string>;
+  raw_body?: string;
+  payload?: unknown;
+  url?: string;
+  dry_run?: boolean;
+  sign_receipt?: boolean;
+}
+
+export interface ConnectorWebhookVerifyOptions {
+  /** Provider webhook signing secret sent strictly in the `X-Webhook-Secret` HTTP header (never in URL or body; required unless `dryRun: true`). */
+  webhookSecret?: string;
+  /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
+  dryRun?: boolean;
+  /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
+  signReceipt?: boolean;
+  /** Idempotency key sent in `Idempotency-Key` header. */
+  idempotencyKey?: string;
+  /** Additional validated HTTP headers. */
+  extraHeaders?: Record<string, string>;
+}
 
 export type CloudcutSeverityThreshold = 'low' | 'medium' | 'high' | 'critical';
 
@@ -500,8 +562,33 @@ export class DexmondUnifiedClient {
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
 
   // CloudCut Terraform Security Engine v2
+  cloudcut: {
+    terraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions): Promise<CloudcutTerraformScanResponse>;
+    getScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'>): Promise<CloudcutTerraformScanResponse>;
+  };
   cloudcutTerraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions): Promise<CloudcutTerraformScanResponse>;
   getCloudcutScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'>): Promise<CloudcutTerraformScanResponse>;
+
+  // Elysium Orbital Lifetime Estimate (I-10)
+  estimateOrbitalLifetime(params: OrbitalLifetimeParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
+
+  // Third-Party Enterprise Connectors (I-31 execute/validate, I-32 webhook verify)
+  connectors: {
+    list(): Promise<Record<string, unknown>>;
+    health(): Promise<Record<string, unknown>>;
+    describe(provider: string): Promise<Record<string, unknown>>;
+    listConnections(opts?: Pick<ConnectorRequestOptions, 'extraHeaders'>): Promise<Record<string, unknown>>;
+    validate(provider: string, params?: ConnectorValidateParams, opts?: ConnectorRequestOptions): Promise<UnifiedExecuteResponse>;
+    execute(provider: string, params: ConnectorExecuteParams, opts?: ConnectorRequestOptions): Promise<UnifiedExecuteResponse>;
+    verifyWebhook(provider: string, params: ConnectorWebhookVerifyParams, opts?: ConnectorWebhookVerifyOptions): Promise<UnifiedExecuteResponse>;
+  };
+  listConnectors(): Promise<Record<string, unknown>>;
+  getConnectorsHealth(): Promise<Record<string, unknown>>;
+  describeConnector(provider: string): Promise<Record<string, unknown>>;
+  listConnectorConnections(opts?: Pick<ConnectorRequestOptions, 'extraHeaders'>): Promise<Record<string, unknown>>;
+  validateConnector(provider: string, params?: ConnectorValidateParams, opts?: ConnectorRequestOptions): Promise<UnifiedExecuteResponse>;
+  executeConnector(provider: string, params: ConnectorExecuteParams, opts?: ConnectorRequestOptions): Promise<UnifiedExecuteResponse>;
+  verifyConnectorWebhook(provider: string, params: ConnectorWebhookVerifyParams, opts?: ConnectorWebhookVerifyOptions): Promise<UnifiedExecuteResponse>;
 
   // SpaceXSI BYOK Connectors (I-11..I-20)
   spacexsiText(params: SpaceXsiTextParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;
