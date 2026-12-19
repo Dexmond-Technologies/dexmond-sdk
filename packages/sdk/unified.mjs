@@ -9,6 +9,7 @@
  *   - OpenAI Provider & Shield Responses (/v1/openai/*, /v1/shield/responses; I-21..I-26)
  *   - Anthropic Claude BYOK Provider (/v1/anthropic/*; I-27..I-28)
  *   - Google Gemini BYOK Provider (/v1/gemini/*; I-29..I-30)
+ *   - Google Cloud Ecosystem M4 Connectors (/v1/google/vertex/*, /v1/google/adk/validate, /v1/google/exports/*)
  *   - SpaceXSI BYOK Connectors (I-11..I-20 via /v1/execute with X-XAI-Key / X-Upstream-Api-Key)
  *   - Typed v1.4 helpers:
  *       B-12 pilot-release-verify      (verifyPilotRelease)
@@ -23,6 +24,16 @@ import { DexmondError } from './errors.mjs';
 export const DEFAULT_UNIFIED_BASE_URL = 'https://api.dexmond.com';
 export const DEFAULT_COMMERCE_BASE_URL = 'https://dexmond.com';
 export const VALID_TOOL_FORMATS = new Set(['openai', 'claude', 'gemini', 'mcp']);
+export const GOOGLE_VERTEX_EU_LOCATIONS = Object.freeze([
+  'europe-west1',
+  'europe-west3',
+  'europe-west4',
+  'europe-west9',
+  'europe-north1',
+]);
+const GOOGLE_VERTEX_EU_LOCATION_SET = new Set(GOOGLE_VERTEX_EU_LOCATIONS);
+const VALID_GOOGLE_ADK_MODES = new Set(['agent_card', 'tool_call', 'a2a_envelope']);
+const PUBLIC_MCP_TOOLS = new Set(['dexmond_discover_modules', 'dexmond_google_vertex_models']);
 const OPENAI_DATA_PREFIXES = new Set([
   'files',
   'vector-stores',
@@ -34,6 +45,556 @@ const OPENAI_DATA_PREFIXES = new Set([
 ]);
 const OPENAI_DATA_METHODS = new Set(['GET', 'POST', 'DELETE']);
 const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
+const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const SA_JSON_STR_RE = /"type"\s*:\s*"service_account"/i;
+const SA_PRIVATE_KEY_JSON_RE = /"private_key"\s*:\s*"/i;
+const SA_KEY_FIELD_RE = /^(?:private[_-]?key|private[_-]?key[_-]?id|service[_-]?account(?:[_-]?(?:key|json|credentials?))?|google[_-]?application[_-]?credentials|credentials?[_-]?json|gcp[_-]?credentials)$/i;
+const EMBEDDED_CREDENTIAL_KEY_RE = /^(?:access[_-]?token|vertex[_-]?access[_-]?token|x[_-]?vertex[_-]?access[_-]?token|oauth[_-]?token|bearer[_-]?token|id[_-]?token|refresh[_-]?token|auth[_-]?token|wif[_-]?token|oidc[_-]?token|token|jwt|api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?key|x[_-]?dexmond[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|authorization|credentials)$/i;
+const FORBIDDEN_QUERY_CREDENTIAL_RE = /^(?:access[_-]?token|key|api[_-]?key|token|auth|secret|x[_-]?vertex[_-]?access[_-]?token|private[_-]?key)$/i;
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const EMBEDDED_SECRET_VALUE_RE = /(?:\bya29\.[A-Za-z0-9._-]{8,}|\bAIza[0-9A-Za-z_-]{16,}|\bAQ\.[A-Za-z0-9._-]{8,}|\bdx[mk]_(?:live|test)_[A-Za-z0-9_-]{8,}\b|\bdx_(?:live|test)_[A-Za-z0-9_-]{8,}\b|\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b)/;
+const BASE64_CHUNK_RE = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function decodeUnicodeEscapes(str) {
+  if (typeof str !== 'string' || !str.includes('\\u')) return str;
+  return str.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function isLoopbackHost(hostname) {
+  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+}
+
+export function isLoopbackUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || '').trim());
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+    if (u.username || u.password || u.search || u.hash) return false;
+    return isLoopbackHost(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
+function isBlockedIpv4(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c, d] = parts;
+  if (a === 127) {
+    // Allow ONLY exact 127.0.0.1 for local dev loopback; block all other 127.0.0.0/8 addresses.
+    return !(b === 0 && c === 0 && d === 1);
+  }
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // RFC1918 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 169 && b === 254) return true; // Link-local / Cloud IMDS 169.254.0.0/16
+  if (a === 172 && b >= 16 && b <= 31) return true; // RFC1918 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // RFC1918 192.168.0.0/16
+  if (a >= 224) return true; // Multicast 224.0.0.0/4 & Reserved 240.0.0.0/4
+  return false;
+}
+
+function parseIpv6Hextets(rawIpv6) {
+  const noZone = String(rawIpv6 || '').split('%')[0].toLowerCase();
+  if (!noZone || !noZone.includes(':')) return null;
+  const doubleColonParts = noZone.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const octets = tok.split('.').map(Number);
+        if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+
+  const left = parseSide(doubleColonParts[0]);
+  if (left === null) return null;
+  if (doubleColonParts.length === 1) {
+    return left.length === 8 ? left : null;
+  }
+  const right = parseSide(doubleColonParts[1]);
+  if (right === null) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isBlockedIpv6(rawIpv6) {
+  const h = parseIpv6Hextets(rawIpv6);
+  if (!h) return true; // Fail closed on unparseable IPv6
+  const isLoopback = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0
+    && h[4] === 0 && h[5] === 0 && h[6] === 0 && h[7] === 1;
+  if (isLoopback) return false;
+  // Block all reserved 0000::/16 (::, ::/96 IPv4-compatible, ::ffff:0:0/96 IPv4-mapped, ::ffff:0:0:0/96 IPv4-translated SIIT)
+  if (h[0] === 0) return true;
+  // 64:ff9b::/96 (NAT64 well-known prefix)
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) return true;
+  // 64:ff9b:1::/48 (NAT64 local-use prefix)
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) return true;
+  // 2002::/16 (6to4)
+  if (h[0] === 0x2002) return true;
+  // ff00::/8 (multicast)
+  if ((h[0] & 0xff00) === 0xff00) return true;
+  // fe80::/10 (link-local) & fec0::/10 (deprecated site-local)
+  if ((h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xffc0) === 0xfec0) return true;
+  // fc00::/7 (ULA)
+  if ((h[0] & 0xfe00) === 0xfc00) return true;
+  // 2001:db8::/32 (documentation) & 2001::/32 (Teredo)
+  if (h[0] === 0x2001 && (h[1] === 0x0db8 || h[1] === 0x0000)) return true;
+  // 100::/64 (discard-only)
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+  return false;
+}
+
+function isBlockedSsrfHost(hostname) {
+  const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!raw) return true;
+  if (
+    raw === 'metadata.google.internal'
+    || raw === 'metadata.goog'
+    || raw.endsWith('.metadata.goog')
+    || raw === 'metadata'
+    || raw === 'instance-data'
+    || raw.endsWith('.internal')
+    || raw.endsWith('.local')
+    || raw.endsWith('.localhost')
+    || raw.endsWith('.lan')
+    || raw.endsWith('.arpa')
+  ) {
+    return true;
+  }
+  if (raw.includes(':')) {
+    return isBlockedIpv6(raw);
+  }
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) {
+    return isBlockedIpv4(raw);
+  }
+  return false;
+}
+
+function _parseValidatedBaseUrl(rawUrl, flagName = 'baseUrl') {
+  if (typeof rawUrl !== 'string') {
+    throw new DexmondError(`INVALID_URL: ${flagName} must be a valid https:// URL (or http:// loopback).`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) {
+    throw new DexmondError(`INVALID_URL: ${flagName} is empty or contains illegal control characters.`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new DexmondError(`INVALID_URL: ${flagName} is not a valid URL: "${trimmed}".`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new DexmondError(`INVALID_URL: ${flagName} only allows https:// (or http:// for loopback), got "${parsed.protocol}".`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  if (parsed.username || parsed.password) {
+    throw new DexmondError(`INVALID_URL: ${flagName} must not embed credentials.`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  if (parsed.search || parsed.hash) {
+    throw new DexmondError(`INVALID_URL: ${flagName} must not contain query parameters or fragments.`, {
+      status: 400,
+      code: 'INVALID_BASE_URL',
+    });
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (isBlockedSsrfHost(host)) {
+    throw new DexmondError(`SSRF_BLOCKED: Refusing private, link-local, or cloud metadata host "${host}" for ${flagName}.`, {
+      status: 400,
+      code: 'SSRF_BLOCKED',
+    });
+  }
+  if (parsed.protocol === 'http:' && !isLoopbackHost(host)) {
+    throw new DexmondError(`INSECURE_URL: ${flagName} requires https:// for non-loopback hosts (got "${parsed.origin}").`, {
+      status: 400,
+      code: 'INSECURE_URL',
+    });
+  }
+  const cleanPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+  return { origin: parsed.origin, protocol: parsed.protocol, cleanPath, normalized: `${parsed.origin}${cleanPath}` };
+}
+
+/**
+ * Validate a base URL (https:// remote or exact http://127.0.0.1 / localhost / [::1] loopback)
+ * with strict IPv4/IPv6/hostname SSRF protections. Shared by SDK and CLI.
+ */
+export function validateSafeBaseUrl(rawUrl, flagName = 'baseUrl') {
+  return _parseValidatedBaseUrl(rawUrl, flagName).normalized;
+}
+
+/**
+ * Resolve a relative API path against a validated baseUrl while strictly pinning origin,
+ * scheme, and path hierarchy (rejects SSRF, scheme injection, protocol-relative //, fragments,
+ * traversal, and credential query parameters).
+ */
+export function resolvePinnedUrl(baseUrl, requestPath, { allowScorecardToken = false } = {}) {
+  const base = _parseValidatedBaseUrl(baseUrl, 'baseUrl');
+  if (typeof requestPath !== 'string' || !requestPath) {
+    throw new DexmondError('Invalid request path: must be a non-empty string starting with "/".', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  if (CONTROL_CHAR_RE.test(requestPath)) {
+    throw new DexmondError('Invalid request path: control characters rejected.', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  if (requestPath.includes('#')) {
+    throw new DexmondError('Invalid request path: URL fragments (#) are forbidden.', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  if (!requestPath.startsWith('/') || requestPath.startsWith('//')) {
+    throw new DexmondError('Invalid request path: must be a relative path starting with a single "/".', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  const qIdx = requestPath.indexOf('?');
+  const pathOnly = qIdx === -1 ? requestPath : requestPath.slice(0, qIdx);
+  if (
+    pathOnly.includes('://')
+    || pathOnly.includes('//')
+    || pathOnly.includes('\\')
+    || pathOnly.includes('..')
+    || pathOnly.includes('@')
+    || /%2e|%2f|%5c/i.test(pathOnly)
+  ) {
+    throw new DexmondError('Invalid request path: path traversal, scheme injection, or illegal characters rejected.', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  const segments = pathOnly.slice(1).split('/');
+  if (segments.some((seg) => !seg || seg === '.' || seg === '..')) {
+    throw new DexmondError('Invalid request path: illegal path segment.', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  let resolved;
+  try {
+    resolved = new URL(`${base.normalized}${requestPath}`);
+  } catch {
+    throw new DexmondError('Invalid resolved API URL.', {
+      status: 400,
+      code: 'INVALID_PATH',
+    });
+  }
+  if (
+    resolved.origin !== base.origin
+    || resolved.protocol !== base.protocol
+    || resolved.username
+    || resolved.password
+    || resolved.hash
+  ) {
+    throw new DexmondError('SSRF_BLOCKED: Resolved URL origin mismatch or fragment rejected.', {
+      status: 400,
+      code: 'SSRF_BLOCKED',
+    });
+  }
+  if (base.cleanPath && resolved.pathname !== base.cleanPath && !resolved.pathname.startsWith(`${base.cleanPath}/`)) {
+    throw new DexmondError('SSRF_BLOCKED: Resolved URL escaped base path.', {
+      status: 400,
+      code: 'SSRF_BLOCKED',
+    });
+  }
+  for (const [paramKey] of resolved.searchParams.entries()) {
+    if (allowScorecardToken && pathOnly === '/v1/mcp/scorecard' && paramKey.toLowerCase() === 'token') {
+      continue;
+    }
+    if (FORBIDDEN_QUERY_CREDENTIAL_RE.test(paramKey)) {
+      throw new DexmondError(
+        `Credential query parameter "${paramKey}" is forbidden in URL query strings. Pass credentials strictly in HTTP headers.`,
+        { status: 400, code: 'CREDENTIAL_IN_QUERY_FORBIDDEN' }
+      );
+    }
+  }
+  return resolved.toString();
+}
+
+function hasDecodedBase64ServiceAccount(str) {
+  if (typeof str !== 'string' || str.length < 32) return false;
+  const matches = str.match(BASE64_CHUNK_RE);
+  if (!matches) return false;
+  for (const chunk of matches.slice(0, 16)) {
+    if (chunk.length > 32768) continue;
+    const normalized = chunk.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+    try {
+      const decoded = Buffer.from(normalized + pad, 'base64').toString('utf8');
+      const unescaped = decodeUnicodeEscapes(decoded);
+      if (PEM_PRIVATE_KEY_RE.test(unescaped) || SA_JSON_STR_RE.test(unescaped) || SA_PRIVATE_KEY_JSON_RE.test(unescaped)) {
+        return true;
+      }
+    } catch {
+      // Ignore non-base64 sequences
+    }
+  }
+  return false;
+}
+
+function isStaticServiceAccountString(str) {
+  if (typeof str !== 'string') return false;
+  const unescaped = decodeUnicodeEscapes(str);
+  if (PEM_PRIVATE_KEY_RE.test(unescaped) || SA_JSON_STR_RE.test(unescaped) || SA_PRIVATE_KEY_JSON_RE.test(unescaped)) {
+    return true;
+  }
+  const trimmed = unescaped.trim();
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (isPlainObject(parsed)) {
+        if (typeof parsed.type === 'string' && parsed.type.trim().toLowerCase() === 'service_account') return true;
+        if ('private_key' in parsed || 'private_key_id' in parsed) return true;
+      }
+    } catch {
+      // Not valid JSON; already checked regexes above.
+    }
+  }
+  if (hasDecodedBase64ServiceAccount(str)) return true;
+  return false;
+}
+
+function assertNoStaticServiceAccountOrEmbeddedCreds(value, depth = 0, ancestors = new Set(), budget = { count: 0 }) {
+  if (value === null || value === undefined) return;
+  budget.count += 1;
+  if (budget.count > 5000) {
+    throw new DexmondError('Payload traversal budget exceeded maximum safety limit.', {
+      status: 400,
+      code: 'INVALID_PAYLOAD',
+    });
+  }
+  if (typeof value === 'string') {
+    if (isStaticServiceAccountString(value)) {
+      throw new DexmondError(
+        'Static Google Service Account JSON keys and PEM private keys are forbidden. Use short-lived OAuth2/WIF access tokens via { vertexAccessToken } (X-Vertex-Access-Token header).',
+        { status: 400, code: 'STATIC_SERVICE_ACCOUNT_KEY_FORBIDDEN' }
+      );
+    }
+    const unescaped = decodeUnicodeEscapes(value);
+    if (EMBEDDED_SECRET_VALUE_RE.test(unescaped)) {
+      throw new DexmondError(
+        'Embedded credential token detected in payload string. Pass tokens strictly via HTTP headers.',
+        { status: 400, code: 'CREDENTIAL_IN_PAYLOAD_FORBIDDEN' }
+      );
+    }
+    return;
+  }
+  if (typeof value !== 'object') return;
+  if (depth > 16) {
+    throw new DexmondError('Payload nesting depth exceeded maximum safety limit.', {
+      status: 400,
+      code: 'INVALID_PAYLOAD',
+    });
+  }
+  if (ancestors.has(value)) {
+    throw new DexmondError('Cyclic object reference rejected in payload.', {
+      status: 400,
+      code: 'INVALID_PAYLOAD',
+    });
+  }
+  ancestors.add(value);
+  try {
+    const ownKeys = Object.getOwnPropertyNames(value);
+    for (const k of ownKeys) {
+      if (FORBIDDEN_PROTO_KEYS.has(k)) {
+        throw new DexmondError(`Forbidden prototype key "${k}" rejected in payload.`, {
+          status: 400,
+          code: 'INVALID_PAYLOAD',
+        });
+      }
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        assertNoStaticServiceAccountOrEmbeddedCreds(item, depth + 1, ancestors, budget);
+      }
+      return;
+    }
+    if (typeof value.type === 'string' && decodeUnicodeEscapes(value.type).trim().toLowerCase() === 'service_account') {
+      throw new DexmondError(
+        'Static Google Service Account JSON keys (type: "service_account") are forbidden. Use short-lived OAuth2/WIF access tokens via { vertexAccessToken } (X-Vertex-Access-Token header).',
+        { status: 400, code: 'STATIC_SERVICE_ACCOUNT_KEY_FORBIDDEN' }
+      );
+    }
+    for (const k of ownKeys) {
+      const normalizedKey = decodeUnicodeEscapes(k);
+      if (SA_KEY_FIELD_RE.test(normalizedKey)) {
+        throw new DexmondError(
+          `Static Google Service Account / private key field "${k}" is forbidden in payload. Use short-lived OAuth2/WIF access tokens via { vertexAccessToken }.`,
+          { status: 400, code: 'STATIC_SERVICE_ACCOUNT_KEY_FORBIDDEN' }
+        );
+      }
+      if (EMBEDDED_CREDENTIAL_KEY_RE.test(normalizedKey)) {
+        throw new DexmondError(
+          `Credential field "${k}" must never be embedded inside the JSON payload. Pass short-lived Vertex tokens strictly via { vertexAccessToken } (X-Vertex-Access-Token header).`,
+          { status: 400, code: 'CREDENTIAL_IN_PAYLOAD_FORBIDDEN' }
+        );
+      }
+      assertNoStaticServiceAccountOrEmbeddedCreds(value[k], depth + 1, ancestors, budget);
+    }
+  } finally {
+    ancestors.delete(value);
+  }
+}
+
+function redactErrorText(text, extraSecrets = []) {
+  let out = String(text ?? '');
+  for (const s of extraSecrets) {
+    if (typeof s === 'string' && s.trim().length >= 6) {
+      out = out.split(s.trim()).join('[REDACTED]');
+    }
+  }
+  return out
+    .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
+    .replace(/\bX-Vertex-Access-Token\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Vertex-Access-Token=[REDACTED]')
+    .replace(/\bX-API-Key\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-API-Key=[REDACTED]')
+    .replace(/\bX-Dexmond-Key\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Dexmond-Key=[REDACTED]')
+    .replace(/\bAuthorization\s*[:=]\s*Bearer\s+[^\s,'";}\]]+/gi, 'Authorization: Bearer [REDACTED]')
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/g, 'Bearer [REDACTED]')
+    .replace(/\bya29\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_VERTEX_TOKEN]')
+    .replace(/\bAQ\.[A-Za-z0-9._-]{8,}/g, '[REDACTED_GOOGLE_TOKEN]')
+    .replace(/\bAIza[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_GOOGLE_KEY]')
+    .replace(/\bdx[mk]_(?:live|test)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bdx_(?:live|test)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bdxk_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '[REDACTED_JWT]');
+}
+
+function redactErrorPayload(val, extraSecrets = [], depth = 0, seen = new WeakSet()) {
+  if (val === null || val === undefined) return val;
+  if (typeof val === 'string') return redactErrorText(val, extraSecrets);
+  if (typeof val !== 'object') return val;
+  if (depth > 12 || seen.has(val)) return '[REDACTED_NESTED]';
+  seen.add(val);
+  if (Array.isArray(val)) {
+    return val.map((item) => redactErrorPayload(item, extraSecrets, depth + 1, seen));
+  }
+  const clean = {};
+  for (const [k, v] of Object.entries(val)) {
+    clean[k] = redactErrorPayload(v, extraSecrets, depth + 1, seen);
+  }
+  return clean;
+}
+
+function collectHeaderSecrets(headers, apiKey) {
+  const secrets = [];
+  if (typeof apiKey === 'string' && apiKey.trim()) secrets.push(apiKey.trim());
+  if (headers && typeof headers === 'object') {
+    for (const [k, v] of Object.entries(headers)) {
+      if (typeof v !== 'string' || !v.trim()) continue;
+      if (/^(?:authorization|x-api-key|x-dexmond-key|x-vertex-access-token|x-openai-key|x-anthropic-key|x-gemini-key|x-xai-key|x-upstream-api-key|x-provider-key|x-upstream-authorization)$/i.test(k)) {
+        secrets.push(v.trim());
+        if (/^bearer\s+/i.test(v.trim())) {
+          secrets.push(v.trim().replace(/^bearer\s+/i, '').trim());
+        }
+      }
+    }
+  }
+  return secrets;
+}
+
+function validateGoogleVertexLocation(loc, fieldName = 'location') {
+  if (typeof loc !== 'string' || !GOOGLE_VERTEX_EU_LOCATION_SET.has(loc)) {
+    throw new DexmondError(
+      `Invalid or non-EU Vertex AI ${fieldName} "${String(loc)}". Strict EU allowlist: ${GOOGLE_VERTEX_EU_LOCATIONS.join(', ')}.`,
+      { status: 400, code: 'INVALID_VERTEX_LOCATION' }
+    );
+  }
+}
+
+function validateSafeIdentifier(value, fieldName) {
+  if (typeof value !== 'string') {
+    throw new DexmondError(`${fieldName} must be a non-empty string.`, {
+      status: 400,
+      code: 'INVALID_PAYLOAD',
+    });
+  }
+  const s = value.trim();
+  if (
+    !s
+    || s.length > 128
+    || CONTROL_CHAR_RE.test(s)
+    || s.includes('://')
+    || s.includes('//')
+    || s.includes('\\')
+    || s.includes('..')
+    || s.includes('?')
+    || s.includes('#')
+    || s.includes('@')
+    || /%2e|%2f|%5c/i.test(s)
+  ) {
+    throw new DexmondError(`Invalid ${fieldName}: path traversal, scheme injection, or illegal characters rejected.`, {
+      status: 400,
+      code: 'INVALID_PAYLOAD',
+    });
+  }
+}
+
+function validateVertexAccessToken(token) {
+  if (token && typeof token === 'object') {
+    throw new DexmondError(
+      'Static Google Service Account JSON objects are forbidden as vertexAccessToken. Pass a short-lived OAuth2/WIF bearer string.',
+      { status: 400, code: 'STATIC_SERVICE_ACCOUNT_KEY_FORBIDDEN' }
+    );
+  }
+  if (typeof token !== 'string') {
+    throw new DexmondError('vertexAccessToken must be a non-empty string.', {
+      status: 400,
+      code: 'INVALID_HEADER',
+    });
+  }
+  if (!token.trim()) {
+    throw new DexmondError('vertexAccessToken must not be empty.', {
+      status: 400,
+      code: 'INVALID_HEADER',
+    });
+  }
+  if (isStaticServiceAccountString(token)) {
+    throw new DexmondError(
+      'Static Google Service Account JSON keys and PEM private keys are forbidden as vertexAccessToken. Use short-lived OAuth2/WIF access tokens.',
+      { status: 400, code: 'STATIC_SERVICE_ACCOUNT_KEY_FORBIDDEN' }
+    );
+  }
+  return validateHeaderString(token, 'X-Vertex-Access-Token');
+}
+
 export const CLOUDCUT_SCAN_ID_RE = /^cc_tf_[0-9a-f]{16}$/;
 export const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
 
@@ -322,7 +883,7 @@ export function validateUnifiedBaseUrl(rawUrl) {
     });
   }
   const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  if (isBlockedUnifiedHost(host)) {
+  if (isBlockedUnifiedHost(host) || isBlockedSsrfHost(host)) {
     throw new DexmondError(`SSRF_BLOCKED: Refusing private, link-local, or cloud metadata host "${host}".`, {
       status: 400,
       code: 'SSRF_BLOCKED',
@@ -467,6 +1028,14 @@ async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
       json = null;
     }
     return { res, text, json };
+  } catch (err) {
+    if (String(err?.cause?.message || err?.message || '').toLowerCase().includes('redirect')) {
+      throw new DexmondError('REDIRECT_BLOCKED: HTTP redirects are forbidden to prevent SSRF and credential leakage.', {
+        status: 0,
+        code: 'REDIRECT_BLOCKED',
+      });
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -708,7 +1277,7 @@ export class DexmondUnifiedClient {
   }
 
   async getMcpScorecard(token) {
-    return this._publicGet(`/v1/mcp/scorecard?token=${encodeURIComponent(token)}`);
+    return this._publicGet(`/v1/mcp/scorecard?token=${encodeURIComponent(token)}`, { allowScorecardToken: true });
   }
 
   async proxyChatCompletions({
@@ -1420,6 +1989,194 @@ export class DexmondUnifiedClient {
     return this._geminiPost('/v1/gemini/embeddings', params, opts);
   }
 
+  // --- First-Class Google Cloud Ecosystem M4 Connectors (/v1/google/*) ---
+
+  _buildGoogleHeaders(opts = {}, { includeVertexToken = false } = {}) {
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === 'x-vertex-access-token') {
+        if (!includeVertexToken) {
+          delete headers[key];
+        } else {
+          headers[key] = validateVertexAccessToken(headers[key]);
+        }
+      }
+    }
+    if (opts.vertexAccessToken !== undefined && opts.vertexAccessToken !== null) {
+      // Validate even on dryRun so static SA keys and CRLF are always rejected fail-closed.
+      const cleanToken = validateVertexAccessToken(opts.vertexAccessToken);
+      if (includeVertexToken) {
+        for (const key of Object.keys(headers)) {
+          if (key.toLowerCase() === 'x-vertex-access-token') delete headers[key];
+        }
+        headers['X-Vertex-Access-Token'] = cleanToken;
+      }
+    }
+    if (opts.confirmAction === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return headers;
+  }
+
+  /**
+   * Public discovery of EU-sovereign Google Vertex AI models (`GET /v1/google/vertex/models`).
+   * Works without an API key; enforces strict URL origin pinning.
+   */
+  async googleVertexModels() {
+    return this._publicGet('/v1/google/vertex/models');
+  }
+
+  /**
+   * EU-sovereign Google Vertex AI generation (`POST /v1/google/vertex/generate`).
+   * Security invariants:
+   *  - `vertexAccessToken` is forwarded strictly in `X-Vertex-Access-Token` HTTP header (never query/body; omitted on `dryRun`).
+   *  - Fails closed client-side on static Service Account JSON keys (`private_key` / `type: "service_account"`),
+   *    embedded credentials (`access_token` / `api_key`) in `payload`, or non-EU Vertex locations.
+   */
+  async googleVertexGenerate(payload, opts = {}) {
+    if (!isPlainObject(payload)) {
+      throw new DexmondError('googleVertexGenerate requires a JSON object payload.', {
+        status: 400,
+        code: 'INVALID_PAYLOAD',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(payload);
+    // Reject conflicting dual alias keys fail-closed (canonical: gcp_project_id / region; aliases: project_id / location).
+    if (payload.gcp_project_id !== undefined && payload.project_id !== undefined) {
+      throw new DexmondError('Conflicting project fields: pass either "gcp_project_id" or "project_id", not both.', {
+        status: 400,
+        code: 'CONFLICTING_PAYLOAD_FIELDS',
+      });
+    }
+    const regionAliasesPresent = [payload.region, payload.location, payload.vertex_location].filter((v) => v !== undefined);
+    if (regionAliasesPresent.length > 1) {
+      throw new DexmondError('Conflicting location fields: pass only one of "region", "location", or "vertex_location".', {
+        status: 400,
+        code: 'CONFLICTING_PAYLOAD_FIELDS',
+      });
+    }
+    if (opts?.location !== undefined && regionAliasesPresent.length === 1 && opts.location !== regionAliasesPresent[0]) {
+      throw new DexmondError('Conflicting location option: opts.location disagrees with payload location/region.', {
+        status: 400,
+        code: 'CONFLICTING_PAYLOAD_FIELDS',
+      });
+    }
+    if (payload.location !== undefined) validateGoogleVertexLocation(payload.location, 'location');
+    if (payload.region !== undefined) validateGoogleVertexLocation(payload.region, 'region');
+    if (payload.vertex_location !== undefined) validateGoogleVertexLocation(payload.vertex_location, 'vertex_location');
+    if (opts?.location !== undefined) validateGoogleVertexLocation(opts.location, 'location');
+    if (payload.gcp_project_id !== undefined) validateSafeIdentifier(payload.gcp_project_id, 'gcp_project_id');
+    if (payload.quota_project_id !== undefined) validateSafeIdentifier(payload.quota_project_id, 'quota_project_id');
+    if (payload.project_id !== undefined) validateSafeIdentifier(payload.project_id, 'project_id');
+    if (payload.model !== undefined) validateSafeIdentifier(payload.model, 'model');
+
+    const headers = this._buildGoogleHeaders(opts, { includeVertexToken: opts?.dryRun !== true });
+    const bodyObj = { ...payload };
+    if (opts?.signReceipt === true) bodyObj.sign_receipt = true;
+    if (opts?.dryRun === true) bodyObj.dry_run = true;
+
+    const url = this._resolveUrl('/v1/google/vertex/generate');
+    return this._fetchJson(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+    });
+  }
+
+  /**
+   * Validate a Google ADK Agent Card, `tool_call`, or `a2a_envelope` payload (`POST /v1/google/adk/validate`).
+   * Contract: `{ mode: 'agent_card' | 'tool_call' | 'a2a_envelope', payload, policy? }`.
+   */
+  async googleAdkValidate(payload, opts = {}) {
+    if (!isPlainObject(payload)) {
+      throw new DexmondError('googleAdkValidate requires a JSON object payload: { mode, payload, policy? }.', {
+        status: 400,
+        code: 'INVALID_PAYLOAD',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(payload);
+    if (typeof payload.mode !== 'string' || !VALID_GOOGLE_ADK_MODES.has(payload.mode)) {
+      throw new DexmondError(
+        `Invalid ADK validation mode "${String(payload.mode)}". Expected "agent_card", "tool_call", or "a2a_envelope".`,
+        { status: 400, code: 'INVALID_ADK_MODE' }
+      );
+    }
+    if (!isPlainObject(payload.payload)) {
+      throw new DexmondError('googleAdkValidate requires payload.payload to be a JSON object.', {
+        status: 400,
+        code: 'INVALID_PAYLOAD',
+      });
+    }
+    if (payload.policy !== undefined && !isPlainObject(payload.policy)) {
+      throw new DexmondError('googleAdkValidate policy must be a JSON object when provided.', {
+        status: 400,
+        code: 'INVALID_PAYLOAD',
+      });
+    }
+    const headers = this._buildGoogleHeaders(opts, { includeVertexToken: false });
+    const bodyObj = { ...payload };
+    if (opts?.signReceipt === true) bodyObj.sign_receipt = true;
+    if (opts?.dryRun === true) bodyObj.dry_run = true;
+
+    const url = this._resolveUrl('/v1/google/adk/validate');
+    return this._fetchJson(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+    });
+  }
+
+  /**
+   * Export Dexmond findings into Google Cloud Security Command Center (SCC) v2 format (`POST /v1/google/exports/scc`).
+   */
+  async googleSccExport(payload, opts = {}) {
+    if (!isPlainObject(payload)) {
+      throw new DexmondError('googleSccExport requires a JSON object payload.', {
+        status: 400,
+        code: 'INVALID_PAYLOAD',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(payload);
+    const headers = this._buildGoogleHeaders(opts, { includeVertexToken: false });
+    const bodyObj = { ...payload };
+    if (opts?.signReceipt === true) bodyObj.sign_receipt = true;
+    if (opts?.dryRun === true) bodyObj.dry_run = true;
+
+    const url = this._resolveUrl('/v1/google/exports/scc');
+    return this._fetchJson(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+    });
+  }
+
+  /**
+   * Format Dexmond proof receipts / audit records into Google BigQuery audit rows (`POST /v1/google/exports/bigquery-audit`).
+   */
+  async googleBigQueryAuditFormat(payload, opts = {}) {
+    if (!isPlainObject(payload)) {
+      throw new DexmondError('googleBigQueryAuditFormat requires a JSON object payload.', {
+        status: 400,
+        code: 'INVALID_PAYLOAD',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(payload);
+    const headers = this._buildGoogleHeaders(opts, { includeVertexToken: false });
+    const bodyObj = { ...payload };
+    if (opts?.signReceipt === true) bodyObj.sign_receipt = true;
+    if (opts?.dryRun === true) bodyObj.dry_run = true;
+
+    const url = this._resolveUrl('/v1/google/exports/bigquery-audit');
+    return this._fetchJson(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(bodyObj),
+    });
+  }
+
   /**
    * Send a stateless Streamable-HTTP MCP JSON-RPC 2.0 request to `POST /mcp` (MCP 2025-06-18).
    * Credentials travel strictly in HTTP headers (`Authorization: Bearer`), never in tool arguments.
@@ -1483,10 +2240,10 @@ export class DexmondUnifiedClient {
 
   /**
    * Call a tool via Streamable-HTTP `POST /mcp`. Throws `DexmondError` when `isError` is true.
-   * Free meta-tools (e.g. `dexmond_discover_modules`) can be called without an API key.
+   * Free public discovery tools (`dexmond_discover_modules`, `dexmond_google_vertex_models`) can be called without an API key.
    */
   async mcpCallTool(name, args = {}, { signReceipt = false } = {}) {
-    const requireAuth = name !== 'dexmond_discover_modules';
+    const requireAuth = !PUBLIC_MCP_TOOLS.has(name);
     const result = await this.mcpRequest('tools/call', { name, arguments: args || {} }, { requireAuth, signReceipt });
     if (result?.isError) {
       const sc = result.structuredContent;
@@ -1687,23 +2444,42 @@ export class DexmondUnifiedClient {
     });
   }
 
-  async _publicGet(path) {
+  _resolveUrl(path, opts) {
+    return resolvePinnedUrl(this.baseUrl, path, opts);
+  }
+
+  async _publicGet(path, opts) {
+    const pinnedUrl = this._resolveUrl(path, opts);
     const { res, json, text } = await fetchJsonWithTimeout(
-      `${this.baseUrl}${path}`,
+      pinnedUrl,
       { method: 'GET', headers: { Accept: 'application/json' } },
       this.timeoutMs
     );
     if (!res.ok) {
-      throw new DexmondError(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, {
+      const secrets = collectHeaderSecrets({}, this.apiKey);
+      throw new DexmondError(redactErrorText(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, secrets), {
         status: res.status,
         code: json?.error || `http_${res.status}`,
-        payload: json || text,
+        payload: redactErrorPayload(json || text, secrets),
       });
     }
     return json;
   }
 
   async _fetchJson(url, init = {}) {
+    const base = _parseValidatedBaseUrl(this.baseUrl, 'baseUrl');
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      throw new DexmondError('Invalid request URL.', { status: 400, code: 'INVALID_PATH' });
+    }
+    if (parsedUrl.origin !== base.origin || parsedUrl.protocol !== base.protocol || parsedUrl.username || parsedUrl.password || parsedUrl.hash) {
+      throw new DexmondError('SSRF_BLOCKED: Request URL origin mismatch rejected.', {
+        status: 400,
+        code: 'SSRF_BLOCKED',
+      });
+    }
     if (!this.apiKey) {
       throw new DexmondError('Missing Dexmond API key. Set DEXMOND_API_KEY or pass { apiKey }.', {
         status: 401,
@@ -1716,6 +2492,7 @@ export class DexmondUnifiedClient {
       'X-Dexmond-Key': this.apiKey,
       'X-API-Key': this.apiKey,
     };
+    const headerSecrets = collectHeaderSecrets(headers, this.apiKey);
 
     let lastErr = null;
     for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
@@ -1728,19 +2505,21 @@ export class DexmondUnifiedClient {
         }
         if (!res.ok || (json && json.ok === false)) {
           const rawMsg = json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`;
-          throw new DexmondError(scrubSecretValue(rawMsg, this.apiKey), {
+          const safeMsg = redactErrorText(scrubSecretValue(rawMsg, this.apiKey), headerSecrets);
+          const safePayload = redactErrorPayload(scrubSecretValue(json || text, this.apiKey), headerSecrets);
+          throw new DexmondError(safeMsg, {
             status: res.status,
             code: json?.error || `http_${res.status}`,
-            payload: scrubSecretValue(json || text, this.apiKey),
+            payload: safePayload,
           });
         }
         return json;
       } catch (err) {
         if (err instanceof DexmondError) {
           lastErr = err;
-          if (err.status !== 429 && err.status !== 503) throw err;
+          if (err.code === 'REDIRECT_BLOCKED' || (err.status !== 429 && err.status !== 503)) throw err;
         } else {
-          const safeMsg = scrubSecretValue(err?.message || String(err), this.apiKey);
+          const safeMsg = redactErrorText(scrubSecretValue(err?.message || String(err), this.apiKey), headerSecrets);
           const wrapped = new Error(safeMsg);
           wrapped.name = err?.name || 'Error';
           if (err?.code) wrapped.code = err.code;

@@ -49,7 +49,7 @@ jobs:
             const prompts = lines.find((m) => m.id === 3)?.result?.prompts || [];
             const resources = lines.find((m) => m.id === 4)?.result?.resources || [];
             if (init?.serverInfo?.name !== "dexmond-mcp") throw new Error("Bad serverInfo");
-            if (tools.length !== 72) throw new Error("Expected 72 tools, got " + tools.length);
+            if (tools.length !== 76) throw new Error("Expected 76 tools, got " + tools.length);
             if (prompts.length !== 4) throw new Error("Expected 4 prompts, got " + prompts.length);
             if (resources.length !== 3) throw new Error("Expected 3 resources, got " + resources.length);
             console.log(`GHCR CONTAINER SMOKE PASS: ${init.serverInfo.name} v${init.serverInfo.version} (${tools.length} tools, ${prompts.length} prompts, ${resources.length} resources)`);

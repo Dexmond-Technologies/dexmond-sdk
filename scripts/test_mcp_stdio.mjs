@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 72-tool catalog (all 44 live api.dexmond.com/mcp tools
- * + CloudCut Terraform v2 + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
+ * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 76-tool catalog (all 44 live api.dexmond.com/mcp tools
+ * + CloudCut Terraform v2 + 4 Google Cloud M4 read-only tools + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
  */
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -222,7 +222,7 @@ try {
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 72, `Expected 72 tools (44 live api.dexmond.com/mcp + CloudCut v2 + 27 legacy/bridge), got ${tools.length}`);
+  assert.equal(tools.length, 76, `Expected 76 tools (44 live api.dexmond.com/mcp + CloudCut v2 + 4 Google M4 + 27 legacy/bridge), got ${tools.length}`);
 
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   assert.equal(toolMap.size, tools.length, 'Duplicate tool names detected');
@@ -232,8 +232,8 @@ try {
     assert.ok(toolMap.has(name), `Missing live api.dexmond.com/mcp tool: ${name}`);
   }
 
-  // Verify MCP 2025-06-18 annotations & zero API-key input arguments across all 71 tools
-  const secretArgRe = /^(?:api[_-]?key|x[_-]?api[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|gemini[_-]?api[_-]?key|xai[_-]?api[_-]?key)$/i;
+  // Verify MCP 2025-06-18 annotations & zero API-key input arguments across all 75 tools
+  const secretArgRe = /^(?:api[_-]?key|x[_-]?api[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|gemini[_-]?api[_-]?key|xai[_-]?api[_-]?key|access[_-]?token|private[_-]?key|x[_-]?vertex[_-]?access[_-]?token)$/i;
   for (const t of tools) {
     assert.ok(t.annotations, `Tool ${t.name} missing MCP annotations`);
     assert.equal(typeof t.annotations.title, 'string', `Tool ${t.name} missing annotations.title`);
@@ -276,9 +276,13 @@ try {
     'dexmond_code_lod_compile',
     'dexmond_stealthdrive_vault',
     'dexmond_attack_path_remediate',
+    'dexmond_google_vertex_models',
+    'dexmond_google_adk_validate',
+    'dexmond_google_scc_export',
+    'dexmond_google_bigquery_audit_format',
   ]) {
     const found = toolMap.get(name);
-    assert.ok(found, `Missing expected legacy/v2.5 MCP tool: ${name}`);
+    assert.ok(found, `Missing expected legacy/v2.5/Google M4 MCP tool: ${name}`);
     assert.equal(found.annotations?.readOnlyHint, true, `${name} must declare readOnlyHint: true`);
     assert.equal(found.annotations?.destructiveHint, false, `${name} must declare destructiveHint: false`);
   }

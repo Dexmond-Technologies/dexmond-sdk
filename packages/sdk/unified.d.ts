@@ -1,5 +1,78 @@
 export const DEFAULT_UNIFIED_BASE_URL: string;
 export const DEFAULT_COMMERCE_BASE_URL: string;
+export const GOOGLE_VERTEX_EU_LOCATIONS: readonly [
+  'europe-west1',
+  'europe-west3',
+  'europe-west4',
+  'europe-west9',
+  'europe-north1',
+];
+
+export type GoogleVertexEuLocation = (typeof GOOGLE_VERTEX_EU_LOCATIONS)[number];
+export type GoogleAdkValidateMode = 'agent_card' | 'tool_call' | 'a2a_envelope';
+
+export interface GoogleRequestOptions {
+  /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`). */
+  confirmAction?: boolean;
+  /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
+  signReceipt?: boolean;
+  /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
+  dryRun?: boolean;
+  /** Idempotency key sent in `Idempotency-Key` header. */
+  idempotencyKey?: string;
+  /** Additional validated HTTP headers. */
+  extraHeaders?: Record<string, string>;
+}
+
+export interface GoogleVertexGenerateOptions extends GoogleRequestOptions {
+  /** Short-lived OAuth2 / WIF access token sent strictly in `X-Vertex-Access-Token` header (never in URL or body; static SA JSON keys rejected). */
+  vertexAccessToken?: string;
+  /** Optional EU Vertex AI location override (strictly restricted to EU allowlist). */
+  location?: GoogleVertexEuLocation;
+}
+
+export interface GoogleVertexGeneratePayload {
+  model?: string;
+  /** Canonical GCP project ID (`gcp_project_id`; mutually exclusive with `project_id`). */
+  gcp_project_id?: string;
+  /** Optional GCP billing/quota project ID. */
+  quota_project_id?: string;
+  /** Canonical EU Vertex AI region (`region`; mutually exclusive with `location`). */
+  region?: GoogleVertexEuLocation;
+  /** Alias for `gcp_project_id` (mutually exclusive with `gcp_project_id`). */
+  project_id?: string;
+  /** Alias for `region` (mutually exclusive with `region`). */
+  location?: GoogleVertexEuLocation;
+  prompt?: string;
+  contents?: Array<Record<string, unknown>>;
+  system_instruction?: string | Record<string, unknown>;
+  generation_config?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface GoogleAdkValidatePayload {
+  mode: GoogleAdkValidateMode;
+  payload: Record<string, unknown>;
+  policy?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface GoogleSccExportPayload {
+  organization_id?: string;
+  source_id?: string;
+  event_time?: string;
+  findings: Array<Record<string, unknown>>;
+}
+
+export interface GoogleBigQueryAuditFormatPayload {
+  receipt?: Record<string, unknown>;
+  receipts?: Array<Record<string, unknown>>;
+}
+
+export function isLoopbackUrl(rawUrl: string): boolean;
+export function validateSafeBaseUrl(rawUrl: string, flagName?: string): string;
+export function resolvePinnedUrl(baseUrl: string, requestPath: string): string;
+
 export const CLOUDCUT_SCAN_ID_RE: RegExp;
 
 export type CloudcutSeverityThreshold = 'low' | 'medium' | 'high' | 'critical';
@@ -490,6 +563,25 @@ export class DexmondUnifiedClient {
     opts?: GeminiRequestOptions
   ): AsyncGenerator<Record<string, unknown>, void, unknown>;
   geminiEmbeddings(params: Record<string, unknown>, opts?: GeminiRequestOptions): Promise<UnifiedExecuteResponse>;
+
+  // First-Class Google Cloud Ecosystem M4 Connectors (/v1/google/*)
+  googleVertexModels(): Promise<Record<string, unknown>>;
+  googleVertexGenerate(
+    payload: GoogleVertexGeneratePayload,
+    opts?: GoogleVertexGenerateOptions
+  ): Promise<UnifiedExecuteResponse>;
+  googleAdkValidate(
+    payload: GoogleAdkValidatePayload,
+    opts?: GoogleRequestOptions
+  ): Promise<UnifiedExecuteResponse>;
+  googleSccExport(
+    payload: GoogleSccExportPayload,
+    opts?: GoogleRequestOptions
+  ): Promise<UnifiedExecuteResponse>;
+  googleBigQueryAuditFormat(
+    payload: GoogleBigQueryAuditFormatPayload,
+    opts?: GoogleRequestOptions
+  ): Promise<UnifiedExecuteResponse>;
 
   mcpRequest(
     method: string,

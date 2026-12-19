@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Official Dexmond Technologies MCP Server v2.8.0 (Zero-Dependency stdio JSON-RPC 2.0)
- * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 44 live api.dexmond.com/mcp tools)
- * + Legacy Aliases & Local Loopback Edge Bridges (72 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
+ * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 44 live api.dexmond.com/mcp tools
+ * + CloudCut v2 + 4 Google Cloud M4 read-only tools + Legacy Aliases & Local Loopback Edge Bridges: 76 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
  * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
@@ -64,32 +64,29 @@ function parseNumericIpv4Host(raw) {
 function isBlockedMcpHost(hostname) {
   const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!raw) return true;
+  if (raw === 'localhost' || raw === '127.0.0.1' || raw === '::1') return false;
   if (
     raw === 'metadata.google.internal'
     || raw === 'metadata.goog'
+    || raw.endsWith('.metadata.goog')
     || raw === 'metadata'
     || raw === 'instance-data'
     || raw.endsWith('.internal')
     || raw.endsWith('.local')
+    || raw.endsWith('.localhost')
+    || raw.endsWith('.lan')
+    || raw.endsWith('.arpa')
   ) {
     return true;
   }
-  if (raw.startsWith('::ffff:')) {
-    const tail = raw.slice(7);
-    const parsed = parseNumericIpv4Host(tail);
-    if (parsed) return isBlockedIpv4Tuple(parsed[0], parsed[1]);
-    const hexParts = tail.split(':');
-    if (hexParts.length === 2) {
-      const hi = parseInt(hexParts[0], 16);
-      if (Number.isFinite(hi)) return isBlockedIpv4Tuple((hi >> 8) & 0xff, hi & 0xff);
-    }
-    return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(raw)) {
+    const parts = raw.split('.').map(Number);
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+    if (parts[0] === 127) return !(parts[1] === 0 && parts[2] === 0 && parts[3] === 1);
+    return isBlockedIpv4Tuple(parts[0], parts[1]);
   }
   if (raw.includes(':')) {
-    if (raw === '::1') return false;
-    if (raw === '::' || raw === '0:0:0:0:0:0:0:0') return true;
-    if (/^(fe[89ab]|fc|fd)/i.test(raw)) return true;
-    return false;
+    return isBlockedUnifiedIpv6(raw);
   }
   const parsed = parseNumericIpv4Host(raw);
   if (parsed) return isBlockedIpv4Tuple(parsed[0], parsed[1]);
@@ -2916,6 +2913,129 @@ const TOOLS = [
     },
   },
 
+  // --- GOOGLE CLOUD ECOSYSTEM M4 CONNECTORS (EU-SOVEREIGN, READ-ONLY) ---
+  {
+    name: 'dexmond_google_vertex_models',
+    service: 'google',
+    operation: 'vertex_models',
+    unifiedMethod: 'GET',
+    unifiedPath: '/v1/google/vertex/models',
+    publicEndpoint: true,
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    description: 'List supported EU-sovereign Google Vertex AI models and allowed EU locations (europe-west1, europe-west3, europe-west4, europe-west9, europe-north1) from Dexmond Unified API v1.4 (GET /v1/google/vertex/models, read-only, no API key required).',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dexmond_google_adk_validate',
+    service: 'google',
+    operation: 'adk_validate',
+    unifiedMethod: 'POST',
+    unifiedPath: '/v1/google/adk/validate',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    description: 'Validate a Google ADK Agent Card, tool_call, or a2a_envelope JSON payload against Dexmond zero-trust security, SSRF, and policy guardrails (POST /v1/google/adk/validate, read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['mode', 'payload'],
+      properties: {
+        mode: {
+          type: 'string',
+          enum: ['agent_card', 'tool_call', 'a2a_envelope'],
+          description: 'Validation mode: agent_card, tool_call, or a2a_envelope.',
+        },
+        payload: {
+          type: 'object',
+          description: 'Google ADK Agent Card, tool_call, or a2a_envelope JSON object to validate.',
+        },
+        policy: {
+          type: 'object',
+          description: 'Optional validation policy overrides.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dexmond_google_scc_export',
+    service: 'google',
+    operation: 'scc_export',
+    unifiedMethod: 'POST',
+    unifiedPath: '/v1/google/exports/scc',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    description: 'Export Dexmond security findings into Google Cloud Security Command Center (SCC) v2 JSON payloads (POST /v1/google/exports/scc, read-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['findings'],
+      properties: {
+        organization_id: {
+          type: 'string',
+          description: 'GCP numeric organization ID.',
+        },
+        source_id: {
+          type: 'string',
+          description: 'GCP Security Command Center source ID.',
+        },
+        event_time: {
+          type: 'string',
+          description: 'Optional RFC 3339 event timestamp.',
+        },
+        findings: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Array of Dexmond findings to export into Google Cloud SCC v2 format.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'dexmond_google_bigquery_audit_format',
+    service: 'google',
+    operation: 'bigquery_audit_format',
+    unifiedMethod: 'POST',
+    unifiedPath: '/v1/google/exports/bigquery-audit',
+    annotations: {
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    },
+    description: 'Format Dexmond execution proof receipts into Google BigQuery-ready EU audit table rows and schema (POST /v1/google/exports/bigquery-audit, read-only).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        receipt: {
+          type: 'object',
+          description: 'Single Dexmond execution proof receipt to format as a BigQuery audit row.',
+        },
+        receipts: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Array of Dexmond execution proof receipts to format as BigQuery audit rows.',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+
   // --- LOCAL LOOPBACK EDGE AGENT BRIDGES (SELF-HOSTED ON 127.0.0.1) ---
   {
     name: 'dexmond_prolab_local_bridge',
@@ -3114,6 +3234,7 @@ async function invokeLocalBridge(bridgeType, args) {
 
   const { res, text } = await safeMcpFetch(`${baseUrl}${path}`, {
     method,
+    redirect: 'error',
     headers,
     body,
     signal: AbortSignal.timeout(15000),
@@ -3142,20 +3263,218 @@ function send(obj) {
 
 const MODULES_URL = API_URL.replace(/\/commerce\.php$/, '/modules.php');
 
-const FORBIDDEN_CREDENTIAL_ARG_RE = /^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?(?:api[_-]?)?key|x[_-]?dexmond[_-]?key|openai[_-]?api[_-]?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|authorization|proxy[_-]?authorization|access[_-]?token|bearer[_-]?token)$/i;
+const FORBIDDEN_CREDENTIAL_ARG_RE = /^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?(?:api[_-]?)?key|x[_-]?dexmond[_-]?key|openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|access[_-]?token|vertex[_-]?access[_-]?token|x[_-]?vertex[_-]?access[_-]?token|oauth[_-]?token|bearer[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|wif[_-]?token|oidc[_-]?token|token|jwt|authorization|proxy[_-]?authorization|credentials|gcp[_-]?credentials|service[_-]?account|private[_-]?key|private[_-]?key[_-]?id|service[_-]?account[_-]?(?:key|json|credentials?)|google[_-]?application[_-]?credentials)$/i;
+const FORBIDDEN_QUERY_CREDENTIAL_RE = /^(?:access[_-]?token|key|api[_-]?key|token|auth|secret|x[_-]?vertex[_-]?access[_-]?token|private[_-]?key)$/i;
+const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
+const SA_JSON_STR_RE = /"type"\s*:\s*"service_account"/i;
+const SA_PRIVATE_KEY_JSON_RE = /"private_key"\s*:\s*"/i;
+const SECRET_VALUE_RE = /(?:\bya29\.[A-Za-z0-9._-]{8,}|\bAIza[0-9A-Za-z_-]{16,}|\bAQ\.[A-Za-z0-9._-]{8,}|\bdx[mk]_(?:live|test)_[A-Za-z0-9_-]{8,}\b|\bdx_(?:live|test)_[A-Za-z0-9_-]{8,}\b|\bdxk_[A-Za-z0-9_-]{8,}\b|\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b)/;
+const BASE64_CHUNK_RE = /[A-Za-z0-9+/_-]{32,}={0,2}/g;
+const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
+const VALID_ADK_MODES = new Set(['agent_card', 'tool_call', 'a2a_envelope']);
 
-function hasForbiddenCredentialArg(val, depth = 0, seen = new WeakSet()) {
-  if (depth > 12) return true; // Fail CLOSED on excessively nested arguments
-  if (!val || typeof val !== 'object' || seen.has(val)) return false;
-  seen.add(val);
-  if (Array.isArray(val)) {
-    return val.some((item) => hasForbiddenCredentialArg(item, depth + 1, seen));
+function decodeUnicodeEscapes(str) {
+  if (typeof str !== 'string' || !str.includes('\\u')) return str;
+  return str.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+}
+
+function isBlockedUnifiedIpv4(ip) {
+  const parts = String(ip || '').split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b, c, d] = parts;
+  if (a === 127) return !(b === 0 && c === 0 && d === 1);
+  if (a === 0 || a === 10) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function parseUnifiedIpv6Hextets(rawIpv6) {
+  const noZone = String(rawIpv6 || '').split('%')[0].toLowerCase();
+  if (!noZone || !noZone.includes(':')) return null;
+  const doubleColonParts = noZone.split('::');
+  if (doubleColonParts.length > 2) return null;
+  const parseSide = (side) => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i += 1) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const octets = tok.split('.').map(Number);
+        if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        out.push(parseInt(tok, 16));
+      }
+    }
+    return out;
+  };
+  const left = parseSide(doubleColonParts[0]);
+  if (left === null) return null;
+  if (doubleColonParts.length === 1) return left.length === 8 ? left : null;
+  const right = parseSide(doubleColonParts[1]);
+  if (right === null) return null;
+  const missing = 8 - (left.length + right.length);
+  if (missing < 1) return null;
+  return [...left, ...new Array(missing).fill(0), ...right];
+}
+
+function isBlockedUnifiedIpv6(rawIpv6) {
+  const h = parseUnifiedIpv6Hextets(rawIpv6);
+  if (!h) return true;
+  const isLoopback = h[0] === 0 && h[1] === 0 && h[2] === 0 && h[3] === 0
+    && h[4] === 0 && h[5] === 0 && h[6] === 0 && h[7] === 1;
+  if (isLoopback) return false;
+  // Block all reserved 0000::/16 (::, ::/96 IPv4-compatible, ::ffff:0:0/96 IPv4-mapped, ::ffff:0:0:0/96 IPv4-translated SIIT)
+  if (h[0] === 0) return true;
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0 && h[3] === 0 && h[4] === 0 && h[5] === 0) return true;
+  if (h[0] === 0x0064 && h[1] === 0xff9b && h[2] === 0x0001) return true;
+  if (h[0] === 0x2002) return true;
+  if ((h[0] & 0xff00) === 0xff00) return true;
+  if ((h[0] & 0xffc0) === 0xfe80 || (h[0] & 0xffc0) === 0xfec0) return true;
+  if ((h[0] & 0xfe00) === 0xfc00) return true;
+  if (h[0] === 0x2001 && (h[1] === 0x0db8 || h[1] === 0x0000)) return true;
+  if (h[0] === 0x0100 && h[1] === 0 && h[2] === 0 && h[3] === 0) return true;
+  return false;
+}
+
+function resolvePinnedUnifiedUrl(rawBaseUrl, requestPath) {
+  const trimmed = String(rawBaseUrl || '').trim();
+  if (!trimmed || CONTROL_CHAR_RE.test(trimmed)) {
+    throw new Error('INVALID_URL: DEXMOND_UNIFIED_API_URL must be a valid https:// URL (or http:// loopback).');
   }
-  for (const [k, v] of Object.entries(val)) {
-    if (FORBIDDEN_CREDENTIAL_ARG_RE.test(k)) return true;
-    if (v && typeof v === 'object' && hasForbiddenCredentialArg(v, depth + 1, seen)) return true;
+  let base;
+  try {
+    base = new URL(trimmed);
+  } catch {
+    throw new Error(`INVALID_URL: DEXMOND_UNIFIED_API_URL is not a valid URL: "${trimmed}".`);
+  }
+  if (base.protocol !== 'https:' && base.protocol !== 'http:') {
+    throw new Error(`INVALID_URL: Unsupported DEXMOND_UNIFIED_API_URL scheme "${base.protocol}".`);
+  }
+  if (base.username || base.password || base.search || base.hash) {
+    throw new Error('INVALID_URL: DEXMOND_UNIFIED_API_URL must not embed credentials, query strings, or fragments.');
+  }
+  const host = base.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  if (
+    !host
+    || host === 'metadata.google.internal'
+    || host === 'metadata.goog'
+    || host.endsWith('.metadata.goog')
+    || host === 'metadata'
+    || host === 'instance-data'
+    || host.endsWith('.internal')
+    || host.endsWith('.local')
+    || host.endsWith('.localhost')
+    || host.endsWith('.lan')
+    || host.endsWith('.arpa')
+    || (/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && isBlockedUnifiedIpv4(host))
+    || (host.includes(':') && isBlockedUnifiedIpv6(host))
+  ) {
+    throw new Error(`SSRF_BLOCKED: Refusing private, link-local, or cloud metadata host "${base.hostname}" for DEXMOND_UNIFIED_API_URL.`);
+  }
+  if (base.protocol === 'http:' && !isLoopback) {
+    throw new Error(`INSECURE_URL: DEXMOND_UNIFIED_API_URL requires https:// for non-loopback hosts (got "${base.origin}").`);
+  }
+  if (
+    typeof requestPath !== 'string'
+    || !requestPath.startsWith('/')
+    || requestPath.startsWith('//')
+    || CONTROL_CHAR_RE.test(requestPath)
+    || requestPath.includes('#')
+    || requestPath.includes('://')
+    || requestPath.includes('\\')
+    || requestPath.includes('..')
+    || /%2e|%2f|%5c/i.test(requestPath)
+  ) {
+    throw new Error(`INVALID_PATH: Rejected unsafe Unified API path "${String(requestPath)}".`);
+  }
+  const cleanBasePath = base.pathname === '/' ? '' : base.pathname.replace(/\/+$/, '');
+  const resolved = new URL(`${base.origin}${cleanBasePath}${requestPath}`);
+  if (resolved.origin !== base.origin || resolved.protocol !== base.protocol || resolved.username || resolved.password || resolved.hash) {
+    throw new Error('SSRF_BLOCKED: Resolved Unified API URL origin mismatch or fragment rejected.');
+  }
+  for (const [paramKey] of resolved.searchParams.entries()) {
+    if (FORBIDDEN_QUERY_CREDENTIAL_RE.test(paramKey)) {
+      throw new Error(`CREDENTIAL_IN_QUERY_FORBIDDEN: Forbidden credential query param "${paramKey}".`);
+    }
+  }
+  return resolved.toString();
+}
+
+function hasBase64ServiceAccount(str) {
+  if (typeof str !== 'string' || str.length < 32) return false;
+  const matches = str.match(BASE64_CHUNK_RE);
+  if (!matches) return false;
+  for (const chunk of matches.slice(0, 16)) {
+    if (chunk.length > 32768) continue;
+    const normalized = chunk.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4 === 0 ? '' : '='.repeat(4 - (normalized.length % 4));
+    try {
+      const decoded = decodeUnicodeEscapes(Buffer.from(normalized + pad, 'base64').toString('utf8'));
+      if (PEM_PRIVATE_KEY_RE.test(decoded) || SA_JSON_STR_RE.test(decoded) || SA_PRIVATE_KEY_JSON_RE.test(decoded)) {
+        return true;
+      }
+    } catch {
+      // Ignore non-base64 sequences
+    }
   }
   return false;
+}
+
+function hasForbiddenCredentialString(str) {
+  if (typeof str !== 'string' || !str) return false;
+  const unescaped = decodeUnicodeEscapes(str);
+  if (
+    PEM_PRIVATE_KEY_RE.test(unescaped)
+    || SA_JSON_STR_RE.test(unescaped)
+    || SA_PRIVATE_KEY_JSON_RE.test(unescaped)
+    || SECRET_VALUE_RE.test(unescaped)
+  ) {
+    return true;
+  }
+  return hasBase64ServiceAccount(str);
+}
+
+function hasForbiddenCredentialArg(val, depth = 0, ancestors = new Set(), budget = { count: 0 }) {
+  if (val === null || val === undefined) return false;
+  budget.count += 1;
+  if (budget.count > 5000) return true;
+  if (typeof val === 'string') {
+    return hasForbiddenCredentialString(val);
+  }
+  if (typeof val !== 'object') return false;
+  // Fail closed on excessive nesting depth or cyclic objects.
+  if (depth > 16 || ancestors.has(val)) return true;
+  ancestors.add(val);
+  try {
+    const ownKeys = Object.getOwnPropertyNames(val);
+    for (const k of ownKeys) {
+      if (FORBIDDEN_PROTO_KEYS.has(k)) return true;
+    }
+    if (Array.isArray(val)) {
+      return val.some((item) => hasForbiddenCredentialArg(item, depth + 1, ancestors, budget));
+    }
+    if (typeof val.type === 'string' && decodeUnicodeEscapes(val.type).trim().toLowerCase() === 'service_account') {
+      return true;
+    }
+    for (const k of ownKeys) {
+      if (FORBIDDEN_CREDENTIAL_ARG_RE.test(decodeUnicodeEscapes(k))) return true;
+      if (hasForbiddenCredentialArg(val[k], depth + 1, ancestors, budget)) return true;
+    }
+    return false;
+  } finally {
+    ancestors.delete(val);
+  }
 }
 
 async function invokeDexmond(tool, args) {
@@ -3167,7 +3486,7 @@ async function invokeDexmond(tool, args) {
         text: JSON.stringify({
           ok: false,
           error: 'API_KEY_IN_ARGUMENTS_FORBIDDEN',
-          message: 'Never pass API keys inside MCP tool arguments. Configure DEXMOND_API_KEY and BYOK provider keys (OPENAI_API_KEY, ANTHROPIC_API_KEY, GEMINI_API_KEY, XAI_API_KEY) via MCP server environment variables.',
+          message: 'Never pass API keys, access_token, private_key, Service Account JSON keys, JWTs, or X-Vertex-Access-Token inside MCP tool arguments. Configure DEXMOND_API_KEY and BYOK provider keys via MCP server environment variables.',
         }, null, 2),
       }],
     };
@@ -3189,6 +3508,67 @@ async function invokeDexmond(tool, args) {
     if (args?.module) qs.set('module', String(args.module));
     if (args?.tier) qs.set('tier', String(args.tier));
     const { res, text } = await safeMcpFetch(`${UNIFIED_API_URL}/v1/tools?${qs.toString()}`, { headers: { Accept: 'application/json' } });
+    const safeText = scrubMcpSecrets(text);
+    const parsed = parseJsonOrNull(safeText);
+    return {
+      isError: !res.ok || (parsed && parsed.ok === false),
+      content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : safeText }],
+    };
+  }
+  if (tool.unifiedPath) {
+    let targetUrl;
+    try {
+      targetUrl = resolvePinnedUnifiedUrl(UNIFIED_API_URL, tool.unifiedPath);
+    } catch (err) {
+      return { isError: true, content: [{ type: 'text', text: scrubMcpSecrets(err.message || err) }] };
+    }
+    const method = (tool.unifiedMethod || 'POST').toUpperCase();
+    if (tool.name === 'dexmond_google_adk_validate') {
+      const mode = args?.mode;
+      if (typeof mode !== 'string' || !VALID_ADK_MODES.has(mode)) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'INVALID_ADK_MODE', message: 'mode must be "agent_card", "tool_call", or "a2a_envelope".' }, null, 2) }],
+        };
+      }
+      if (!args?.payload || typeof args.payload !== 'object' || Array.isArray(args.payload)) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'INVALID_PAYLOAD', message: 'payload must be a JSON object.' }, null, 2) }],
+        };
+      }
+    }
+    if (tool.publicEndpoint) {
+      const { res, text } = await safeMcpFetch(targetUrl, {
+        method,
+        headers: { Accept: 'application/json' },
+      });
+      const safeText = scrubMcpSecrets(text);
+      const parsed = parseJsonOrNull(safeText);
+      return {
+        isError: !res.ok || (parsed && parsed.ok === false),
+        content: [{ type: 'text', text: parsed ? JSON.stringify(parsed, null, 2) : safeText }],
+      };
+    }
+    if (!API_KEY) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'DEXMOND_API_KEY is not set. Create a key at https://dexmond.com/dashboard.html#developer' }],
+      };
+    }
+    const idem = 'mcp-' + crypto.randomBytes(10).toString('hex');
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Dexmond-Key': API_KEY,
+      'X-API-Key': API_KEY,
+      'Idempotency-Key': idem,
+    };
+    const { res, text } = await safeMcpFetch(targetUrl, {
+      method,
+      headers,
+      ...(method === 'GET' ? {} : { body: JSON.stringify(args || {}) }),
+    });
     const safeText = scrubMcpSecrets(text);
     const parsed = parseJsonOrNull(safeText);
     return {
@@ -3274,7 +3654,9 @@ async function invokeDexmond(tool, args) {
     // on unified provider mutations. Confirmation must come strictly out-of-band from the caller.
     const { res, text } = await safeMcpFetch(`${UNIFIED_API_URL}/v1/execute`, {
       method: 'POST',
+      redirect: 'error',
       headers,
+      signal: AbortSignal.timeout(30000),
       body: JSON.stringify({
         service_id: tool.unifiedServiceId,
         params: args || {},
@@ -3289,11 +3671,13 @@ async function invokeDexmond(tool, args) {
   }
   const { res, text } = await safeMcpFetch(API_URL, {
     method: 'POST',
+    redirect: 'error',
     headers: {
       'Content-Type': 'application/json',
       'X-API-Key': API_KEY,
       'Idempotency-Key': idem,
     },
+    signal: AbortSignal.timeout(30000),
     body: JSON.stringify({
       service: tool.service,
       operation: tool.operation,
@@ -3373,8 +3757,8 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (72 Tools)',
-    description: 'Live JSON catalog of all 72 annotated tools (all 44 live api.dexmond.com/mcp Unified API tools including SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Sentinel, MIE, AUTODRONE, ATLAS, CloudCut Terraform v2, plus legacy aliases & local loopback edge bridges).',
+    name: 'Dexmond MCP Tool Catalog (76 Tools)',
+    description: 'Live JSON catalog of all 76 annotated tools (all 44 live api.dexmond.com/mcp Unified API tools including SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Sentinel, MIE, AUTODRONE, ATLAS, CloudCut Terraform v2, plus 4 Google Cloud M4 read-only tools, legacy aliases & local loopback edge bridges).',
     mimeType: 'application/json',
   },
   {
@@ -3526,7 +3910,16 @@ rl.on('line', async (line) => {
       const result = await invokeDexmond(tool, toolArgs);
       return send({ jsonrpc: '2.0', id, result });
     } catch (err) {
-      return send({ jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: scrubMcpSecrets(err.message || err) }] } });
+      const rawMsg = String(err?.cause?.message || err?.message || err);
+      const isRedirect = rawMsg.toLowerCase().includes('redirect');
+      return send({
+        jsonrpc: '2.0',
+        id,
+        result: {
+          isError: true,
+          content: [{ type: 'text', text: isRedirect ? 'REDIRECT_BLOCKED: HTTP redirects are forbidden.' : scrubMcpSecrets(err.message || err) }],
+        },
+      });
     }
   }
 
