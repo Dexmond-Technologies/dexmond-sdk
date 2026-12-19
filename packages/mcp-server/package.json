@@ -1,7 +1,7 @@
 {
   "name": "@dexmond/mcp-server",
   "mcpName": "com.dexmond/dexmond-mcp",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "Official zero-dependency Dexmond Technologies MCP Server — exposes 79 annotated tools (all 47 live api.dexmond.com/mcp Unified API tools including Elysium I-10, SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Third-Party Connectors I-31/I-32, Sentinel, MIE, AUTODRONE & ATLAS, CloudCut Terraform v2, plus 4 Google Cloud M4 read-only tools, legacy commerce & loopback edge bridges), 4 built-in slash prompts & 3 resources (MCP 2025-06-18) to Claude Code, Cursor, Gemini, Windsurf & MCP agents.",
   "type": "module",
   "bin": {

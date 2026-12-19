@@ -116,7 +116,7 @@ try {
 
   // 1. Version bump verification on mcpInitialize default clientInfo
   const initRes = await pubClient.mcpInitialize();
-  assert.equal(initRes.echoClientInfo.version, '3.10.0');
+  assert.equal(initRes.echoClientInfo.version, '3.11.0');
 
   // 2. Public Anthropic discovery endpoints (work without API key)
   const aCaps = await pubClient.anthropicCapabilities();

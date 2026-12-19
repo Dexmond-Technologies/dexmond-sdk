@@ -111,7 +111,7 @@ def _assert_no_embedded_creds(val: Any, depth: int = 0) -> None:
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
 VALID_TOOL_FORMATS = frozenset({"openai", "claude", "gemini", "mcp"})
-_USER_AGENT = "dexmond-sdk-python/3.10.0"
+_USER_AGENT = "dexmond-sdk-python/3.11.0"
 _OPENAI_DATA_PREFIXES = frozenset(
     {
         "files",
@@ -2583,7 +2583,7 @@ class DexmondUnifiedClient:
             {
                 "protocolVersion": protocol_version,
                 "capabilities": {},
-                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.10.0"},
+                "clientInfo": client_info or {"name": "dexmond-sdk-python", "version": "3.11.0"},
             },
             require_auth=False,
             protocol_version=protocol_version,

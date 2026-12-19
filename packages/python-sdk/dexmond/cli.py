@@ -24,7 +24,7 @@ from .unified import DexmondUnifiedClient
 
 USER_AGENT = f"dexmond-sdk-python/{__version__}"
 HOSTED_MCP_URL = "https://api.dexmond.com/mcp"
-PINNED_MCP_SERVER_SPEC = "@dexmond/mcp-server@2.8.0"
+PINNED_MCP_SERVER_SPEC = "@dexmond/mcp-server@2.9.0"
 DEFAULT_UNIFIED_URL = "https://api.dexmond.com"
 
 MCP_CLIENT_TARGETS: Dict[str, Tuple[str, str]] = {

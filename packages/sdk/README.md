@@ -161,12 +161,12 @@ const vectors = await unified.geminiEmbeddings(
 );
 ```
 
-## CLI Quickstart (`v3.10.0`)
+## CLI Quickstart (`v3.11.0`)
 
 ```bash
 # Generate a Grade-A (0 findings in dexmond-mcp-audit) MCP config for Cursor, Claude, VS Code, or Windsurf
 npx @dexmond/sdk init-mcp --client cursor --mode hosted             # stdout preview (default)
-npx @dexmond/sdk init-mcp --client claude --mode stdio --write      # safely merge into ./.mcp.json (pinned @dexmond/mcp-server@2.8.0)
+npx @dexmond/sdk init-mcp --client claude --mode stdio --write      # safely merge into ./.mcp.json (pinned @dexmond/mcp-server@2.9.0)
 
 # Discover public AI provider models & SpaceXSI operations (zero API key needed)
 npx @dexmond/sdk models                                             # table across OpenAI, Anthropic, Gemini & SpaceXSI
@@ -178,7 +178,7 @@ npx @dexmond/sdk probe --json
 ```
 
 Security guarantees for `init-mcp`, `models`, and `probe`:
-- `init-mcp` always emits `${DEXMOND_API_KEY}` placeholders (never literal keys), pins `@dexmond/mcp-server@2.8.0` for `stdio`, uses HTTPS `https://api.dexmond.com/mcp` for `hosted`, never emits standing approval headers or wildcard `autoApprove`, refuses symlinks and path traversal on `--write`, and merges cleanly without clobbering existing `mcpServers`/`servers`.
+- `init-mcp` always emits `${DEXMOND_API_KEY}` placeholders (never literal keys), pins `@dexmond/mcp-server@2.9.0` for `stdio`, uses HTTPS `https://api.dexmond.com/mcp` for `hosted`, never emits standing approval headers or wildcard `autoApprove`, refuses symlinks and path traversal on `--write`, and merges cleanly without clobbering existing `mcpServers`/`servers`.
 - `models` and `probe` enforce HTTPS-only for remote `--base-url` targets (allowing `http://` only on loopback) and block private, link-local, and cloud metadata SSRF hosts (`169.254.169.254`, `metadata.google.internal`, RFC1918).
 
 ## License
