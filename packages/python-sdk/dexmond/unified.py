@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import secrets
@@ -14,6 +15,35 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from ._url import _validate_http_url
 from .errors import DexmondAPIError
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Fail-closed HTTP redirect handler (CWE-918 / CWE-522: never forward API keys across 3xx redirects)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        raise DexmondAPIError(
+            f"HTTP_REDIRECT_BLOCKED: Refusing HTTP {code} redirect to avoid forwarding credentials.",
+            status=int(code or 302),
+            payload={"error": "HTTP_REDIRECT_BLOCKED", "status": int(code or 302)},
+        )
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+_RESERVED_AUTH_HEADERS = frozenset({"x-dexmond-key", "x-api-key", "content-type"})
+_DEX_KEY_TOKEN_RE = re.compile(r"\b(dx_(?:live|test)_[A-Za-z0-9_-]{8,})\b")
+
+
+def _scrub_secret_obj(val: Any, api_key: str) -> Any:
+    if isinstance(val, str):
+        s = val
+        if api_key and len(api_key) >= 8 and api_key in s:
+            s = s.replace(api_key, "[REDACTED]")
+        return _DEX_KEY_TOKEN_RE.sub("[REDACTED]", s)
+    if isinstance(val, list):
+        return [_scrub_secret_obj(x, api_key) for x in val]
+    if isinstance(val, dict):
+        return {k: _scrub_secret_obj(v, api_key) for k, v in val.items()}
+    return val
 
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
@@ -34,6 +64,154 @@ _OPENAI_DATA_METHODS = frozenset({"GET", "POST", "DELETE"})
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _ENCODED_TRAVERSAL_RE = re.compile(r"%2e%2e|%2f|%5c", re.IGNORECASE)
 _ENCODED_SEG_RE = re.compile(r"%2e|%2f|%5c", re.IGNORECASE)
+CLOUDCUT_SCAN_ID_RE = re.compile(r"\Acc_tf_[0-9a-f]{16}\Z")
+CLOUDCUT_VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
+_WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _validate_cloudcut_scan_id(scan_id: str) -> str:
+    if not isinstance(scan_id, str) or not CLOUDCUT_SCAN_ID_RE.fullmatch(scan_id):
+        raise ValueError("Invalid CloudCut scan_id: expected exact format cc_tf_<16 lowercase hex chars>.")
+    return scan_id
+
+
+def _build_cloudcut_terraform_payload(
+    params: Optional[Dict[str, Any]] = None,
+    *,
+    terraform_hcl: Optional[str] = None,
+    terraform_json: Optional[Any] = None,
+    terraform_files: Optional[List[Dict[str, str]]] = None,
+    variables: Optional[Dict[str, Any]] = None,
+    include_remediation_diffs: Optional[bool] = None,
+    severity_threshold: Optional[str] = None,
+    max_paths: Optional[int] = None,
+    max_budget: Optional[float] = None,
+    kubernetes_yaml: Optional[str] = None,
+    sign_receipt: Optional[bool] = None,
+) -> Dict[str, Any]:
+    merged: Dict[str, Any] = {}
+    if params is not None:
+        if not isinstance(params, dict):
+            raise ValueError("CloudCut Terraform scan params must be a dict.")
+        merged.update(params)
+
+    overrides: Dict[str, Any] = {
+        "terraform_hcl": terraform_hcl,
+        "terraform_json": terraform_json,
+        "terraform_files": terraform_files,
+        "variables": variables,
+        "include_remediation_diffs": include_remediation_diffs,
+        "severity_threshold": severity_threshold,
+        "max_paths": max_paths,
+        "max_budget": max_budget,
+        "kubernetes_yaml": kubernetes_yaml,
+        "sign_receipt": sign_receipt,
+    }
+    for k, v in overrides.items():
+        if v is not None:
+            merged[k] = v
+
+    payload: Dict[str, Any] = {}
+    has_tf_input = False
+
+    hcl_val = merged.get("terraform_hcl")
+    if hcl_val is not None:
+        if not isinstance(hcl_val, str):
+            raise ValueError("terraform_hcl must be a string.")
+        if hcl_val.strip():
+            payload["terraform_hcl"] = hcl_val
+            has_tf_input = True
+
+    tf_json = merged.get("terraform_json")
+    if tf_json is not None:
+        if isinstance(tf_json, str):
+            if tf_json.strip():
+                payload["terraform_json"] = tf_json
+                has_tf_input = True
+        elif isinstance(tf_json, dict):
+            if tf_json:
+                payload["terraform_json"] = tf_json
+                has_tf_input = True
+        else:
+            raise ValueError("terraform_json must be a JSON string or dict.")
+
+    tf_files = merged.get("terraform_files")
+    if tf_files is not None:
+        if not isinstance(tf_files, list):
+            raise ValueError("terraform_files must be a list of {'path': str, 'content': str} dicts.")
+        clean_files: List[Dict[str, str]] = []
+        for entry in tf_files:
+            if not isinstance(entry, dict):
+                raise ValueError("Each terraform_files entry must be a dict with 'path' and 'content'.")
+            epath = entry.get("path")
+            econtent = entry.get("content")
+            if not isinstance(epath, str) or not epath.strip() or not isinstance(econtent, str):
+                raise ValueError("Each terraform_files entry requires string 'path' and string 'content'.")
+            p = epath.strip()
+            segs = re.split(r"[\\/]", p)
+            if (
+                _has_control_chars(p)
+                or p.startswith("/")
+                or p.startswith("\\")
+                or _WIN_DRIVE_RE.match(p)
+                or ".." in segs
+            ):
+                raise ValueError(f'Invalid terraform_files path "{p}": path traversal or absolute path rejected.')
+            clean_files.append({"path": p, "content": econtent})
+        if clean_files:
+            payload["terraform_files"] = clean_files
+            has_tf_input = True
+
+    if not has_tf_input:
+        raise ValueError(
+            "CloudCut Terraform scan requires at least one Terraform input: "
+            "terraform_hcl, terraform_json, or terraform_files."
+        )
+
+    vars_val = merged.get("variables")
+    if vars_val is not None:
+        if not isinstance(vars_val, dict):
+            raise ValueError("variables must be a dict.")
+        payload["variables"] = vars_val
+
+    if "include_remediation_diffs" in merged and merged["include_remediation_diffs"] is not None:
+        payload["include_remediation_diffs"] = bool(merged["include_remediation_diffs"])
+
+    sev_val = merged.get("severity_threshold")
+    if sev_val is not None:
+        sev = str(sev_val).strip().lower()
+        if sev not in CLOUDCUT_VALID_SEVERITIES:
+            raise ValueError(
+                f'Invalid severity_threshold "{sev_val}". Expected one of: low, medium, high, critical.'
+            )
+        payload["severity_threshold"] = sev
+
+    mp_val = merged.get("max_paths")
+    if mp_val is not None:
+        if isinstance(mp_val, bool) or not isinstance(mp_val, int) or mp_val <= 0:
+            raise ValueError("max_paths must be a positive integer.")
+        payload["max_paths"] = mp_val
+
+    mb_val = merged.get("max_budget")
+    if mb_val is not None:
+        if isinstance(mb_val, bool) or not isinstance(mb_val, (int, float)) or not math.isfinite(mb_val) or mb_val < 0:
+            raise ValueError("max_budget must be a non-negative finite number.")
+        payload["max_budget"] = mb_val
+
+    k8s_val = merged.get("kubernetes_yaml")
+    if k8s_val is not None:
+        if not isinstance(k8s_val, str):
+            raise ValueError("kubernetes_yaml must be a string.")
+        if k8s_val.strip():
+            payload["kubernetes_yaml"] = k8s_val
+
+    sr_val = merged.get("sign_receipt")
+    if sr_val is True:
+        payload["sign_receipt"] = True
+    elif sr_val is False:
+        payload["sign_receipt"] = False
+
+    return payload
 
 
 def _has_control_chars(value: str) -> bool:
@@ -57,6 +235,8 @@ def _sanitize_extra_headers(extra_headers: Optional[Dict[str, str]]) -> Dict[str
         clean_name = _validate_header_string(k, "header name").strip()
         if not clean_name or not _HEADER_NAME_RE.match(clean_name):
             raise ValueError(f"Invalid HTTP header name: {clean_name}")
+        if clean_name.lower() in _RESERVED_AUTH_HEADERS:
+            continue
         out[clean_name] = _validate_header_string(v, clean_name)
     return out
 
@@ -129,7 +309,7 @@ def _http_get_json(url: str, timeout: float = 30.0) -> Dict[str, Any]:
         method="GET",
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # nosec B310
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", errors="replace")
@@ -329,7 +509,7 @@ class DexmondUnifiedClient:
             headers={"Content-Type": "application/json", "Accept": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+        with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
             return json.loads(resp.read().decode("utf-8"))
 
     def get_mcp_scorecard(self, token: str) -> Dict[str, Any]:
@@ -501,6 +681,73 @@ class DexmondUnifiedClient:
             params["max_budget"] = max_budget
         return self.execute("E-04", params, sign_receipt=sign_receipt)
 
+    def cloudcut_terraform_scan(
+        self,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        terraform_hcl: Optional[str] = None,
+        terraform_json: Optional[Any] = None,
+        terraform_files: Optional[List[Dict[str, str]]] = None,
+        variables: Optional[Dict[str, Any]] = None,
+        include_remediation_diffs: Optional[bool] = None,
+        severity_threshold: Optional[str] = None,
+        max_paths: Optional[int] = None,
+        max_budget: Optional[float] = None,
+        kubernetes_yaml: Optional[str] = None,
+        sign_receipt: Optional[bool] = None,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Run CloudCut Multi-Cloud Terraform Security Engine v2 (`POST /v1/cloudcut/terraform/scan`).
+
+        Validates that at least one Terraform input (`terraform_hcl`, `terraform_json`,
+        or `terraform_files`) is provided before sending the request.
+        """
+        payload = _build_cloudcut_terraform_payload(
+            params,
+            terraform_hcl=terraform_hcl,
+            terraform_json=terraform_json,
+            terraform_files=terraform_files,
+            variables=variables,
+            include_remediation_diffs=include_remediation_diffs,
+            severity_threshold=severity_threshold,
+            max_paths=max_paths,
+            max_budget=max_budget,
+            kubernetes_yaml=kubernetes_yaml,
+            sign_receipt=sign_receipt,
+        )
+        headers = _sanitize_extra_headers(extra_headers)
+        headers["Idempotency-Key"] = (
+            _validate_header_string(idempotency_key, "Idempotency-Key")
+            if idempotency_key
+            else f"cc-{secrets.token_hex(12)}"
+        )
+        return self._request(
+            "POST",
+            f"{self.base_url}/v1/cloudcut/terraform/scan",
+            body=payload,
+            extra_headers=headers,
+        )
+
+    def get_cloudcut_scan(
+        self,
+        scan_id: str,
+        *,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """Retrieve a tenant-isolated CloudCut Terraform v2 scan (`GET /v1/cloudcut/scans/{scan_id}`).
+
+        Strictly validates `^cc_tf_[0-9a-f]{16}$` client-side to prevent path injection.
+        """
+        valid_id = _validate_cloudcut_scan_id(scan_id)
+        headers = _sanitize_extra_headers(extra_headers)
+        encoded = urllib.parse.quote(valid_id, safe="")
+        return self._request(
+            "GET",
+            f"{self.base_url}/v1/cloudcut/scans/{encoded}",
+            extra_headers=headers or None,
+        )
+
     def execute(
         self,
         service_id: str,
@@ -511,6 +758,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         idem = (
@@ -532,6 +780,8 @@ class DexmondUnifiedClient:
         headers["Idempotency-Key"] = idem
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         return self._request(
             "POST",
             f"{self.base_url}/v1/execute",
@@ -745,6 +995,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         headers = _sanitize_extra_headers(extra_headers)
@@ -775,6 +1026,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-11 (`spacexsi-text`): SpaceXSI Text & Tools BYOK Responses (`grok-4.7` default, `store: false`)."""
@@ -802,6 +1054,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-12 (`spacexsi-x-search`): SpaceXSI X Search BYOK Responses."""
@@ -829,6 +1082,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-13 (`spacexsi-image`): SpaceXSI Imagine image generation, edit, or deferred status poll (BYOK)."""
@@ -856,6 +1110,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-14 (`spacexsi-video`): SpaceXSI Imagine video start, status, edit, or extend (BYOK)."""
@@ -883,6 +1138,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-15 (`spacexsi-stt`): SpaceXSI batch Speech-to-Text transcription (BYOK)."""
@@ -910,6 +1166,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-16 (`spacexsi-tts`): SpaceXSI Text-to-Speech synthesis or voice listing (BYOK)."""
@@ -937,6 +1194,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-17 (`spacexsi-realtime`): Mint ephemeral SpaceXSI Realtime Voice client secret (BYOK)."""
@@ -964,6 +1222,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-18 (`spacexsi-stt-stream`): Validate BYOK key & return SpaceXSI streaming STT websocket metadata."""
@@ -991,6 +1250,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-19 (`spacexsi-code`): SpaceXSI sandboxed Python code_interpreter BYOK Responses call."""
@@ -1018,6 +1278,7 @@ class DexmondUnifiedClient:
         async_mode: bool = False,
         idempotency_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
         """I-20 (`spacexsi-collections`): SpaceXSI Collections file_search BYOK Responses call."""
@@ -1043,6 +1304,7 @@ class DexmondUnifiedClient:
         openai_project: Optional[str] = None,
         openai_organization: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         include_key: bool = True,
@@ -1056,6 +1318,8 @@ class DexmondUnifiedClient:
             headers["X-OpenAI-Organization"] = _validate_header_string(openai_organization, "X-OpenAI-Organization")
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         if idempotency_key:
             headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
         return headers
@@ -1590,6 +1854,7 @@ class DexmondUnifiedClient:
         *,
         anthropic_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         include_key: bool = True,
@@ -1599,6 +1864,8 @@ class DexmondUnifiedClient:
             headers["X-Anthropic-Key"] = _validate_header_string(anthropic_key, "X-Anthropic-Key")
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         if idempotency_key:
             headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
         return headers
@@ -1720,6 +1987,7 @@ class DexmondUnifiedClient:
         *,
         gemini_key: Optional[str] = None,
         confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         extra_headers: Optional[Dict[str, str]] = None,
         include_key: bool = True,
@@ -1729,6 +1997,8 @@ class DexmondUnifiedClient:
             headers["X-Gemini-Key"] = _validate_header_string(gemini_key, "X-Gemini-Key")
         if confirm_action:
             headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
         if idempotency_key:
             headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
         return headers
@@ -1882,7 +2152,7 @@ class DexmondUnifiedClient:
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+            with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
                 parsed = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace")
@@ -2049,7 +2319,7 @@ class DexmondUnifiedClient:
         validated_url = _validate_http_url(url)
         req = urllib.request.Request(validated_url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+            with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()
                     if not line.startswith("data:"):
@@ -2115,18 +2385,18 @@ class DexmondUnifiedClient:
             raise DexmondAPIError("Missing Dexmond API key. Set DEXMOND_API_KEY or pass api_key.", status=401)
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {
+            **_sanitize_extra_headers(extra_headers),
             "Content-Type": "application/json",
             "User-Agent": _USER_AGENT,
             "X-Dexmond-Key": self.api_key,
             "X-API-Key": self.api_key,
-            **(extra_headers or {}),
         }
         validated_url = _validate_http_url(url)
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
             req = urllib.request.Request(validated_url, data=data, headers=headers, method=method)
             try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # nosec B310
+                with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
                     return json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 raw = exc.read().decode("utf-8", errors="replace")
@@ -2143,10 +2413,16 @@ class DexmondUnifiedClient:
                     if isinstance(parsed, dict)
                     else f"Dexmond Unified API HTTP {exc.code}"
                 )
-                raise DexmondAPIError(str(msg), status=exc.code, payload=parsed or raw) from exc
+                raise DexmondAPIError(
+                    str(_scrub_secret_obj(str(msg), self.api_key)),
+                    status=exc.code,
+                    payload=_scrub_secret_obj(parsed or raw, self.api_key),
+                ) from exc
+            except DexmondAPIError:
+                raise
             except Exception as exc:
                 last_err = exc
                 if attempt >= self.max_retries:
-                    raise
+                    raise DexmondAPIError(str(_scrub_secret_obj(str(exc), self.api_key))) from exc
                 time.sleep(1.0)
-        raise DexmondAPIError(str(last_err or "Request failed"))
+        raise DexmondAPIError(str(_scrub_secret_obj(str(last_err or "Request failed"), self.api_key)))

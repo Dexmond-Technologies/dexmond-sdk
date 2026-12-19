@@ -14,6 +14,7 @@ import { DexmondClient } from '../index.mjs';
 import { DexmondUnifiedClient, isLoopbackUrl, validateSafeBaseUrl } from '../unified.mjs';
 
 const CLI_VERSION = '3.10.0';
+const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
 const HOSTED_MCP_URL = 'https://api.dexmond.com/mcp';
 const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.8.0';
 const DEFAULT_UNIFIED_URL = 'https://api.dexmond.com';
@@ -162,6 +163,45 @@ async function runGoogleSccExport(rawArgs, apiKey) {
   out(result);
 }
 
+const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
+const CLOUDCUT_MAX_FILE_BYTES = 256 * 1024;
+const CLOUDCUT_MAX_PROJECT_BYTES = 1024 * 1024;
+const CLOUDCUT_MAX_FILES = 128;
+const CLOUDCUT_MAX_WALK_DEPTH = 32;
+const CLOUDCUT_SKIP_DIRS = new Set(['.git', 'node_modules', '.terraform', 'vendor', 'dist', 'build', '.venv', 'venv']);
+const ANSI_ESCAPE_RE = /(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_])/g;
+
+function sanitizeTerminal(value) {
+  return String(value ?? '')
+    .replace(ANSI_ESCAPE_RE, '')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, ' ');
+}
+
+function parseNumericIpv4Cli(raw) {
+  if (/^(?:0x[0-9a-f]+|\d+)$/i.test(raw)) {
+    const n = raw.toLowerCase().startsWith('0x') ? parseInt(raw, 16) : (/^0[0-7]+$/.test(raw) ? parseInt(raw, 8) : Number(raw));
+    if (Number.isInteger(n) && n >= 0 && n <= 0xffffffff) {
+      return `${(n >>> 24) & 0xff}.${(n >>> 16) & 0xff}.${(n >>> 8) & 0xff}.${n & 0xff}`;
+    }
+    return '0.0.0.0';
+  }
+  const parts = raw.split('.');
+  if (parts.length >= 2 && parts.length <= 4 && parts.every((p) => /^(?:0x[0-9a-f]+|0[0-7]*|\d+)$/i.test(p))) {
+    const parsePart = (p) => (p.toLowerCase().startsWith('0x') ? parseInt(p, 16) : (p.length > 1 && p.startsWith('0') ? parseInt(p, 8) : Number(p)));
+    const nums = parts.map(parsePart);
+    if (nums.some((n) => !Number.isInteger(n) || n < 0)) return '0.0.0.0';
+    if (nums.length === 4 && nums.every((n) => n <= 255)) return nums.join('.');
+    if (nums.length === 3 && nums[0] <= 255 && nums[1] <= 255 && nums[2] <= 0xffff) {
+      return `${nums[0]}.${nums[1]}.${(nums[2] >>> 8) & 0xff}.${nums[2] & 0xff}`;
+    }
+    if (nums.length === 2 && nums[0] <= 255 && nums[1] <= 0xffffff) {
+      return `${nums[0]}.${(nums[1] >>> 16) & 0xff}.${(nums[1] >>> 8) & 0xff}.${nums[1] & 0xff}`;
+    }
+    return '0.0.0.0';
+  }
+  return null;
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CONFIG_PATH = process.env.DEXMOND_CONFIG_PATH || path.join(os.homedir(), '.dexmond', 'config.json');
 const [, , cmd = 'help', ...args] = process.argv;
@@ -231,11 +271,12 @@ function parseFlagArgs(rawArgs, { valueFlags = [], boolFlags = [] } = {}) {
 }
 
 function formatTable(headers, rows) {
-  const strRows = rows.map((r) => headers.map((_, idx) => String(r[idx] ?? '')));
-  const widths = headers.map((h, idx) => Math.max(h.length, ...strRows.map((r) => r[idx].length)));
+  const safeHeaders = headers.map((h) => sanitizeTerminal(h));
+  const strRows = rows.map((r) => safeHeaders.map((_, idx) => sanitizeTerminal(r[idx] ?? '')));
+  const widths = safeHeaders.map((h, idx) => Math.max(h.length, ...strRows.map((r) => r[idx].length)));
   const padRow = (cols) => cols.map((c, idx) => c.padEnd(widths[idx])).join('  ').trimEnd();
   const sep = widths.map((w) => '-'.repeat(w)).join('  ');
-  return [padRow(headers), sep, ...strRows.map(padRow)].join('\n');
+  return [padRow(safeHeaders), sep, ...strRows.map(padRow)].join('\n');
 }
 
 function buildMcpServerEntry(client, mode) {
@@ -933,6 +974,269 @@ async function runMcpCheck(targetUrl, apiKey) {
   };
 }
 
+function isCloudcutTerraformFile(fileName) {
+  const lower = String(fileName || '').toLowerCase();
+  return (
+    lower.endsWith('.tf')
+    || lower.endsWith('.tf.json')
+    || lower.endsWith('.tfvars')
+    || lower.endsWith('.tfvars.json')
+  );
+}
+
+function readRegularFileNoFollow(filePath, label, maxBytes) {
+  const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
+  const nonBlock = typeof fs.constants.O_NONBLOCK === 'number' ? fs.constants.O_NONBLOCK : 0;
+  let fd;
+  try {
+    fd = fs.openSync(filePath, fs.constants.O_RDONLY | noFollow | nonBlock);
+    const fstat = fs.fstatSync(fd);
+    if (!fstat.isFile()) {
+      throw new Error(`INVALID_TARGET: "${label}" is not a regular file.`);
+    }
+    if (fstat.size > maxBytes) {
+      throw new Error(`FILE_TOO_LARGE: "${label}" (${fstat.size} bytes) exceeds per-file 256 KiB (${maxBytes} bytes) cap.`);
+    }
+    const chunks = [];
+    let total = 0;
+    const chunkBuf = Buffer.alloc(16384);
+    while (true) {
+      const remaining = (maxBytes + 1) - total;
+      const toRead = Math.min(chunkBuf.length, remaining);
+      const n = fs.readSync(fd, chunkBuf, 0, toRead, null);
+      if (n === 0) break;
+      total += n;
+      if (total > maxBytes) {
+        throw new Error(`FILE_TOO_LARGE: "${label}" (${total} bytes) exceeds per-file 256 KiB (${maxBytes} bytes) cap.`);
+      }
+      chunks.push(Buffer.from(chunkBuf.subarray(0, n)));
+    }
+    const buf = Buffer.concat(chunks, total);
+    return { content: buf.toString('utf8'), bytes: buf.length };
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new Error(`SYMLINK_REFUSED: Refusing to read symlink "${label}".`);
+    }
+    throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+function collectCloudcutTerraformFiles(targetArg) {
+  const rawTarget = String(targetArg || '').trim();
+  if (!rawTarget || CONTROL_CHAR_RE.test(rawTarget)) {
+    throw new Error('Usage: dexmond cloudcut-scan <dir-or-file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]');
+  }
+  const rawSegments = rawTarget.split(/[\\/]/);
+  if (rawSegments.includes('..')) {
+    throw new Error(`PATH_TRAVERSAL_BLOCKED: Refusing parent traversal ".." in path "${rawTarget}".`);
+  }
+
+  let absTarget;
+  if (path.isAbsolute(rawTarget)) {
+    absTarget = path.resolve(rawTarget);
+    const parsedAbs = path.parse(absTarget);
+    const parts = absTarget.slice(parsedAbs.root.length).split(path.sep).filter(Boolean);
+    const darwinSysLinks = process.platform === 'darwin' ? new Set(['/tmp', '/var', '/etc']) : new Set();
+    let walkPath = parsedAbs.root;
+    for (const seg of parts) {
+      walkPath = path.join(walkPath, seg);
+      if (darwinSysLinks.has(walkPath)) continue;
+      const st = lstatOrNull(walkPath);
+      if (st && st.isSymbolicLink()) {
+        throw new Error(`SYMLINK_REFUSED: Refusing to traverse symlink "${seg}" in "${rawTarget}".`);
+      }
+    }
+  } else {
+    const cwdReal = fs.realpathSync(process.cwd());
+    absTarget = path.resolve(cwdReal, rawTarget);
+    const relFromCwd = path.relative(cwdReal, absTarget);
+    if (relFromCwd.startsWith('..') || path.isAbsolute(relFromCwd)) {
+      throw new Error(`PATH_TRAVERSAL_BLOCKED: Target "${rawTarget}" escapes current working directory.`);
+    }
+    // Check intermediate components from cwd to target for symlinks
+    if (relFromCwd) {
+      let walkPath = cwdReal;
+      for (const seg of relFromCwd.split(path.sep).filter(Boolean)) {
+        walkPath = path.join(walkPath, seg);
+        const st = lstatOrNull(walkPath);
+        if (st && st.isSymbolicLink()) {
+          throw new Error(`SYMLINK_REFUSED: Refusing to traverse symlink "${seg}" in "${rawTarget}".`);
+        }
+      }
+    }
+  }
+
+  const targetStat = lstatOrNull(absTarget);
+  if (!targetStat) {
+    throw new Error(`NOT_FOUND: Target path "${rawTarget}" does not exist.`);
+  }
+  if (targetStat.isSymbolicLink()) {
+    throw new Error(`SYMLINK_REFUSED: Refusing to scan symlink "${rawTarget}".`);
+  }
+
+  const files = [];
+  let totalBytes = 0;
+
+  if (targetStat.isFile()) {
+    const baseName = path.basename(absTarget);
+    if (!isCloudcutTerraformFile(baseName)) {
+      throw new Error(`INVALID_TARGET: Unsupported file "${baseName}". Expected .tf, .tf.json, .tfvars, or .tfvars.json.`);
+    }
+    const { content, bytes } = readRegularFileNoFollow(absTarget, baseName, CLOUDCUT_MAX_FILE_BYTES);
+    totalBytes += bytes;
+    files.push({ path: baseName, content });
+    return { files, totalBytes };
+  }
+
+  if (!targetStat.isDirectory()) {
+    throw new Error(`INVALID_TARGET: "${rawTarget}" is neither a regular file nor a directory.`);
+  }
+
+  const rootReal = fs.realpathSync(absTarget);
+
+  function walkDir(curDir, depth = 0) {
+    if (depth > CLOUDCUT_MAX_WALK_DEPTH) {
+      throw new Error(`MAX_DEPTH_EXCEEDED: Directory tree exceeds maximum walk depth (${CLOUDCUT_MAX_WALK_DEPTH}).`);
+    }
+    const entries = fs.readdirSync(curDir).sort();
+    for (const name of entries) {
+      const full = path.join(curDir, name);
+      const rel = path.relative(absTarget, full).split(path.sep).join('/');
+      if (!rel || rel.split('/').includes('..') || path.isAbsolute(rel)) {
+        throw new Error(`PATH_TRAVERSAL_BLOCKED: Refusing path escaping scan root: "${rel}".`);
+      }
+      const st = fs.lstatSync(full);
+      if (st.isSymbolicLink()) {
+        throw new Error(`SYMLINK_REFUSED: Refusing symlink "${rel}" encountered during CloudCut Terraform scan.`);
+      }
+      if (st.isDirectory()) {
+        if (CLOUDCUT_SKIP_DIRS.has(name)) continue;
+        const dirReal = fs.realpathSync(full);
+        if (dirReal !== rootReal && !dirReal.startsWith(rootReal + path.sep)) {
+          throw new Error(`PATH_TRAVERSAL_BLOCKED: Directory "${rel}" resolves outside scan root.`);
+        }
+        walkDir(full, depth + 1);
+        continue;
+      }
+      if (st.isFile() && isCloudcutTerraformFile(name)) {
+        if (files.length >= CLOUDCUT_MAX_FILES) {
+          throw new Error(`TOO_MANY_FILES: Terraform project exceeds maximum ${CLOUDCUT_MAX_FILES} files cap.`);
+        }
+        const fileReal = fs.realpathSync(full);
+        if (fileReal !== rootReal && !fileReal.startsWith(rootReal + path.sep)) {
+          throw new Error(`PATH_TRAVERSAL_BLOCKED: File "${rel}" resolves outside scan root.`);
+        }
+        const { content, bytes } = readRegularFileNoFollow(full, rel, CLOUDCUT_MAX_FILE_BYTES);
+        if (totalBytes + bytes > CLOUDCUT_MAX_PROJECT_BYTES) {
+          throw new Error(
+            `PROJECT_TOO_LARGE: Terraform project exceeds 1 MiB (${CLOUDCUT_MAX_PROJECT_BYTES} bytes) aggregate cap at "${rel}".`
+          );
+        }
+        totalBytes += bytes;
+        files.push({ path: rel, content });
+      }
+    }
+  }
+
+  walkDir(absTarget, 0);
+
+  if (files.length === 0) {
+    throw new Error(`NO_TERRAFORM_FILES: No .tf, .tf.json, .tfvars, or .tfvars.json files found in "${rawTarget}".`);
+  }
+
+  return { files, totalBytes };
+}
+
+function parseCloudcutScanArgs(rawArgs) {
+  let target = '';
+  const flagTokens = [];
+  for (let i = 0; i < rawArgs.length; i++) {
+    const tok = rawArgs[i];
+    if (tok.startsWith('--')) {
+      flagTokens.push(tok);
+      const eqIdx = tok.indexOf('=');
+      if (eqIdx === -1 && (tok === '--severity' || tok === '--base-url')) {
+        if (i + 1 < rawArgs.length) {
+          flagTokens.push(rawArgs[++i]);
+        }
+      }
+    } else if (!target) {
+      target = tok;
+    } else {
+      throw new Error(`Unexpected argument "${tok}". Usage: dexmond cloudcut-scan <dir-or-file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]`);
+    }
+  }
+  const flags = parseFlagArgs(flagTokens, {
+    valueFlags: ['--severity', '--base-url'],
+    boolFlags: ['--sign-receipt', '--json'],
+  });
+  const severity = String(flags['--severity'] || 'low').trim().toLowerCase();
+  if (!CLOUDCUT_VALID_SEVERITIES.has(severity)) {
+    throw new Error(`Invalid --severity "${severity}". Expected one of: low, medium, high, critical.`);
+  }
+  const baseUrl = validateSafeBaseUrl(
+    flags['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  return {
+    target,
+    severity,
+    signReceipt: Boolean(flags['--sign-receipt']),
+    asJson: Boolean(flags['--json']),
+    baseUrl,
+  };
+}
+
+async function runCloudcutScan(rawArgs, apiKey) {
+  const opts = parseCloudcutScanArgs(rawArgs);
+  const { files, totalBytes } = collectCloudcutTerraformFiles(opts.target);
+  const unified = new DexmondUnifiedClient({
+    apiKey,
+    baseUrl: opts.baseUrl,
+  });
+  const result = await unified.cloudcutTerraformScan(
+    {
+      terraform_files: files,
+      severity_threshold: opts.severity,
+      include_remediation_diffs: true,
+      sign_receipt: opts.signReceipt,
+    },
+    { signReceipt: opts.signReceipt }
+  );
+
+  if (opts.asJson) {
+    out(result);
+    return;
+  }
+
+  const summary = result?.summary || {};
+  const bySev = summary.by_severity || {};
+  process.stdout.write(
+    `Dexmond CloudCut Terraform v2 Scan — ${sanitizeTerminal(result?.scan_id || '(unknown)')} (${files.length} file(s), ${totalBytes} bytes)\n`
+  );
+  process.stdout.write(
+    `Findings: ${Number(summary.total_findings ?? 0)} `
+    + `(critical=${Number(bySev.critical ?? 0)}, high=${Number(bySev.high ?? 0)}, medium=${Number(bySev.medium ?? 0)}, low=${Number(bySev.low ?? 0)}) | `
+    + `Active Attack Paths: ${Number(summary.active_attack_paths ?? 0)} | `
+    + `Threshold (${sanitizeTerminal(summary.severity_threshold || opts.severity)}): ${summary.threshold_exceeded ? 'EXCEEDED' : 'PASS'}\n`
+  );
+  if (result?.proof_receipt?.signature_alg) {
+    process.stdout.write(`Proof Receipt: ${sanitizeTerminal(result.proof_receipt.signature_alg)} (${sanitizeTerminal(result.proof_receipt.proof_key_id || 'signed')})\n`);
+  }
+  const findings = Array.isArray(result?.findings) ? result.findings : [];
+  if (findings.length > 0) {
+    const rows = findings.map((f) => [
+      String(f.severity || '-').toUpperCase(),
+      String(f.rule_id || f.id || '-'),
+      String(f.resource || f.file || '-'),
+      String(f.title || f.message || '-'),
+    ]);
+    process.stdout.write('\n' + formatTable(['SEVERITY', 'RULE', 'RESOURCE', 'TITLE'], rows) + '\n');
+  }
+}
+
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(`Dexmond CLI v${CLI_VERSION} — Operational Infrastructure for AI Agents
@@ -954,6 +1258,8 @@ Setup & Diagnostics:
   dexmond install-mcp              Print Claude / Cursor / Antigravity MCP JSON
 
 Security & Forensics:
+  dexmond cloudcut-scan <dir|file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]
+                                   CloudCut Terraform Security Engine v2 multi-file IaC & attack-path scanner
   dexmond dlp "<text|file>"        Shield DLP & GDPR PII secret scanner
   dexmond prompt-guard "<text>"    Shield AI prompt injection firewall
   dexmond domain <example.com>     External TLS / DNS / security header grader
@@ -1004,6 +1310,13 @@ Jobs & Universal Caller:
 
   if (cmd === 'google-vertex-models') {
     await runGoogleVertexModels(args);
+    return;
+  }
+
+  if (cmd === 'cloudcut-scan') {
+    const savedCfg = readConfig();
+    const apiKey = process.env.DEXMOND_API_KEY || savedCfg.apiKey || '';
+    await runCloudcutScan(args, apiKey);
     return;
   }
 
@@ -1124,7 +1437,7 @@ Jobs & Universal Caller:
 
 main().catch((err) => {
   const savedCfg = fs.existsSync(CONFIG_PATH) ? readConfig() : {};
-  const safeMsg = redactSecrets(err?.message || String(err), [savedCfg.apiKey]);
+  const safeMsg = sanitizeTerminal(redactSecrets(err?.message || String(err), [savedCfg.apiKey, process.env.DEXMOND_API_KEY || '']));
   console.error(JSON.stringify({ ok: false, error: safeMsg, status: err?.status || 1 }, null, 2));
   process.exit(1);
 });

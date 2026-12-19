@@ -73,6 +73,70 @@ export function isLoopbackUrl(rawUrl: string): boolean;
 export function validateSafeBaseUrl(rawUrl: string, flagName?: string): string;
 export function resolvePinnedUrl(baseUrl: string, requestPath: string): string;
 
+export const CLOUDCUT_SCAN_ID_RE: RegExp;
+
+export type CloudcutSeverityThreshold = 'low' | 'medium' | 'high' | 'critical';
+
+export interface CloudcutTerraformFile {
+  path: string;
+  content: string;
+}
+
+export interface CloudcutTerraformScanParams {
+  terraform_hcl?: string;
+  terraform_json?: string | Record<string, unknown>;
+  terraform_files?: CloudcutTerraformFile[];
+  variables?: Record<string, unknown>;
+  include_remediation_diffs?: boolean;
+  severity_threshold?: CloudcutSeverityThreshold;
+  max_paths?: number;
+  max_budget?: number;
+  kubernetes_yaml?: string;
+  sign_receipt?: boolean;
+}
+
+export interface CloudcutScanOptions {
+  signReceipt?: boolean;
+  idempotencyKey?: string;
+  extraHeaders?: Record<string, string>;
+}
+
+export interface CloudcutTerraformScanResponse {
+  ok: boolean;
+  scan_id: string;
+  status: string;
+  engine?: string;
+  created_at?: string;
+  plan?: string;
+  service_id?: string;
+  credits_charged?: number;
+  credits_remaining?: number;
+  duration_ms?: number;
+  elapsed_ms?: number;
+  registered_providers?: string[];
+  project_summary?: Record<string, unknown>;
+  summary?: {
+    total_findings: number;
+    confirmed_misconfigurations?: number;
+    active_attack_paths: number;
+    unresolved_assumptions_count?: number;
+    remediations_generated?: number;
+    remediations_rescan_verified?: number;
+    by_severity?: Record<string, number>;
+    severity_threshold?: CloudcutSeverityThreshold | string;
+    threshold_exceeded?: boolean;
+    [key: string]: unknown;
+  };
+  findings?: Array<Record<string, unknown>>;
+  attack_path_analysis?: Record<string, unknown>;
+  graph_visualization?: Record<string, unknown>;
+  remediations?: Array<Record<string, unknown>>;
+  unresolved_assumptions?: Array<Record<string, unknown>>;
+  compliance_disclaimer?: string;
+  proof_receipt?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
 export type UnifiedToolFormat = 'openai' | 'claude' | 'gemini' | 'mcp';
 export type UnifiedServiceTier = 'basic' | 'intermediate' | 'enterprise';
 
@@ -113,6 +177,8 @@ export interface OpenAiRequestOptions {
   openaiOrganization?: string;
   /** Explicit human confirmation opt-in header (`X-Dexmond-Confirm-Action: true`) for destructive/high-cost ops. */
   confirmAction?: boolean;
+  /** Single-use per-call MCP confirmation binding (`X-Dexmond-Confirm-Call: <jsonrpc_id>:<tool_name>`, r-00 F3). */
+  confirmCall?: string;
   /** Request an ML-DSA-65 proof receipt (`sign_receipt: true`). */
   signReceipt?: boolean;
   /** Dry-run credit & cost estimation without upstream execution (`dry_run: true`). */
@@ -432,6 +498,10 @@ export class DexmondUnifiedClient {
   validateDroneMission(params: DroneMissionValidateParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   planDroneRoute(params: DroneRoutePlanParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
   compileSentinelPolicy(params: SentinelPolicyCompileParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
+
+  // CloudCut Terraform Security Engine v2
+  cloudcutTerraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions): Promise<CloudcutTerraformScanResponse>;
+  getCloudcutScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'>): Promise<CloudcutTerraformScanResponse>;
 
   // SpaceXSI BYOK Connectors (I-11..I-20)
   spacexsiText(params: SpaceXsiTextParams, opts?: SpaceXsiExecuteOptions): Promise<UnifiedExecuteResponse>;

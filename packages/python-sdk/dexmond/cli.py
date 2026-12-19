@@ -7,6 +7,7 @@ import errno
 import json
 import os
 import platform
+import re
 import stat
 import sys
 import time
@@ -34,6 +35,19 @@ MCP_CLIENT_TARGETS: Dict[str, Tuple[str, str]] = {
 }
 
 VALID_MODEL_PROVIDERS = frozenset({"all", "openai", "anthropic", "gemini", "spacexsi"})
+CLOUDCUT_VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
+CLOUDCUT_MAX_FILE_BYTES = 256 * 1024
+CLOUDCUT_MAX_PROJECT_BYTES = 1024 * 1024
+CLOUDCUT_MAX_FILES = 128
+CLOUDCUT_MAX_WALK_DEPTH = 32
+CLOUDCUT_SKIP_DIRS = frozenset({".git", "node_modules", ".terraform", "vendor", "dist", "build", ".venv", "venv"})
+_ANSI_ESCAPE_RE = re.compile(r"(?:\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[@-Z\\-_])")
+_CTRL_TERM_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _sanitize_terminal(value: Any) -> str:
+    text = _ANSI_ESCAPE_RE.sub("", str(value if value is not None else ""))
+    return _CTRL_TERM_RE.sub(" ", text)
 
 
 def _is_number(value: Any) -> bool:
@@ -41,17 +55,18 @@ def _is_number(value: Any) -> bool:
 
 
 def _format_table(headers: Sequence[str], rows: Sequence[Sequence[Any]]) -> str:
-    str_rows = [[str(r[idx] if idx < len(r) and r[idx] is not None else "") for idx in range(len(headers))] for r in rows]
+    safe_headers = [_sanitize_terminal(h) for h in headers]
+    str_rows = [[_sanitize_terminal(r[idx] if idx < len(r) and r[idx] is not None else "") for idx in range(len(safe_headers))] for r in rows]
     widths = [
         max([len(h)] + [len(r[idx]) for r in str_rows])
-        for idx, h in enumerate(headers)
+        for idx, h in enumerate(safe_headers)
     ]
 
     def _pad(cols: Sequence[str]) -> str:
-        return "  ".join(cols[idx].ljust(widths[idx]) for idx in range(len(headers))).rstrip()
+        return "  ".join(cols[idx].ljust(widths[idx]) for idx in range(len(safe_headers))).rstrip()
 
     sep = "  ".join("-" * w for w in widths)
-    lines = [_pad(list(headers)), sep, *(_pad(r) for r in str_rows)]
+    lines = [_pad(safe_headers), sep, *(_pad(r) for r in str_rows)]
     return "\n".join(lines)
 
 
@@ -876,6 +891,267 @@ def _run_mcp_check(target_url: Optional[str], api_key: Optional[str]) -> Dict[st
     }
 
 
+def _is_cloudcut_tf_file(file_name: str) -> bool:
+    lower = str(file_name or "").lower()
+    return (
+        lower.endswith(".tf")
+        or lower.endswith(".tf.json")
+        or lower.endswith(".tfvars")
+        or lower.endswith(".tfvars.json")
+    )
+
+
+def _read_regular_file_nofollow(file_path: str, label: str, max_bytes: int) -> Tuple[str, int]:
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    non_block = getattr(os, "O_NONBLOCK", 0)
+    try:
+        fd = os.open(file_path, os.O_RDONLY | no_follow | non_block)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f'SYMLINK_REFUSED: Refusing to read symlink "{label}".') from exc
+        raise
+    try:
+        fstat = os.fstat(fd)
+        if not stat.S_ISREG(fstat.st_mode):
+            raise ValueError(f'INVALID_TARGET: "{label}" is not a regular file.')
+        if fstat.st_size > max_bytes:
+            raise ValueError(
+                f'FILE_TOO_LARGE: "{label}" ({fstat.st_size} bytes) exceeds per-file 256 KiB ({max_bytes} bytes) cap.'
+            )
+        with os.fdopen(fd, "rb") as fh:
+            fd = -1
+            raw = fh.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise ValueError(
+                f'FILE_TOO_LARGE: "{label}" ({len(raw)} bytes) exceeds per-file 256 KiB ({max_bytes} bytes) cap.'
+            )
+        return raw.decode("utf-8"), len(raw)
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _collect_cloudcut_terraform_files(target_arg: str) -> Tuple[List[Dict[str, str]], int]:
+    raw_target = str(target_arg or "").strip()
+    if not raw_target or any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_target):
+        raise ValueError(
+            "Usage: dexmond-py cloudcut-scan <dir-or-file> "
+            "[--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]"
+        )
+    raw_segments = re.split(r"[\\/]", raw_target)
+    if ".." in raw_segments:
+        raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Refusing parent traversal ".." in path "{raw_target}".')
+
+    if os.path.isabs(raw_target):
+        abs_target = os.path.abspath(raw_target)
+        p_abs = Path(abs_target)
+        darwin_sys_links = (
+            {os.path.join(os.sep, d) for d in ("tmp", "var", "etc")} if sys.platform == "darwin" else set()
+        )
+        walk_p = Path(p_abs.anchor)
+        for seg in p_abs.parts[1:]:
+            walk_p = walk_p / seg
+            if str(walk_p) in darwin_sys_links:
+                continue
+            if os.path.islink(walk_p):
+                raise ValueError(f'SYMLINK_REFUSED: Refusing to traverse symlink "{seg}" in "{raw_target}".')
+    else:
+        cwd_real = os.path.realpath(os.getcwd())
+        abs_target = os.path.abspath(os.path.join(cwd_real, raw_target))
+        try:
+            common = os.path.commonpath([cwd_real, abs_target])
+        except ValueError as exc:
+            raise ValueError(
+                f'PATH_TRAVERSAL_BLOCKED: Target "{raw_target}" escapes current working directory.'
+            ) from exc
+        if common != cwd_real:
+            raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Target "{raw_target}" escapes current working directory.')
+        rel_from_cwd = os.path.relpath(abs_target, cwd_real)
+        if rel_from_cwd not in ("", "."):
+            walk_path = cwd_real
+            for seg in [s for s in rel_from_cwd.split(os.sep) if s]:
+                walk_path = os.path.join(walk_path, seg)
+                if os.path.islink(walk_path):
+                    raise ValueError(f'SYMLINK_REFUSED: Refusing to traverse symlink "{seg}" in "{raw_target}".')
+
+    if os.path.islink(abs_target):
+        raise ValueError(f'SYMLINK_REFUSED: Refusing to scan symlink "{raw_target}".')
+    try:
+        target_stat = os.lstat(abs_target)
+    except FileNotFoundError as exc:
+        raise ValueError(f'NOT_FOUND: Target path "{raw_target}" does not exist.') from exc
+    if stat.S_ISLNK(target_stat.st_mode):
+        raise ValueError(f'SYMLINK_REFUSED: Refusing to scan symlink "{raw_target}".')
+
+    files: List[Dict[str, str]] = []
+    total_bytes = 0
+
+    if stat.S_ISREG(target_stat.st_mode):
+        base_name = os.path.basename(abs_target)
+        if not _is_cloudcut_tf_file(base_name):
+            raise ValueError(
+                f'INVALID_TARGET: Unsupported file "{base_name}". Expected .tf, .tf.json, .tfvars, or .tfvars.json.'
+            )
+        content, nbytes = _read_regular_file_nofollow(abs_target, base_name, CLOUDCUT_MAX_FILE_BYTES)
+        files.append({"path": base_name, "content": content})
+        return files, nbytes
+
+    if not stat.S_ISDIR(target_stat.st_mode):
+        raise ValueError(f'INVALID_TARGET: "{raw_target}" is neither a regular file nor a directory.')
+
+    root_real = os.path.realpath(abs_target)
+
+    def _walk(cur_dir: str, depth: int = 0) -> None:
+        nonlocal total_bytes
+        if depth > CLOUDCUT_MAX_WALK_DEPTH:
+            raise ValueError(
+                f"MAX_DEPTH_EXCEEDED: Directory tree exceeds maximum walk depth ({CLOUDCUT_MAX_WALK_DEPTH})."
+            )
+        for name in sorted(os.listdir(cur_dir)):
+            full = os.path.join(cur_dir, name)
+            rel = os.path.relpath(full, abs_target).replace(os.sep, "/")
+            if not rel or ".." in rel.split("/") or os.path.isabs(rel):
+                raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Refusing path escaping scan root: "{rel}".')
+            if os.path.islink(full):
+                raise ValueError(
+                    f'SYMLINK_REFUSED: Refusing symlink "{rel}" encountered during CloudCut Terraform scan.'
+                )
+            st = os.lstat(full)
+            if stat.S_ISLNK(st.st_mode):
+                raise ValueError(
+                    f'SYMLINK_REFUSED: Refusing symlink "{rel}" encountered during CloudCut Terraform scan.'
+                )
+            if stat.S_ISDIR(st.st_mode):
+                if name in CLOUDCUT_SKIP_DIRS:
+                    continue
+                dir_real = os.path.realpath(full)
+                try:
+                    cpath = os.path.commonpath([root_real, dir_real])
+                except ValueError as exc:
+                    raise ValueError(
+                        f'PATH_TRAVERSAL_BLOCKED: Directory "{rel}" resolves outside scan root.'
+                    ) from exc
+                if cpath != root_real:
+                    raise ValueError(f'PATH_TRAVERSAL_BLOCKED: Directory "{rel}" resolves outside scan root.')
+                _walk(full, depth + 1)
+                continue
+            if stat.S_ISREG(st.st_mode) and _is_cloudcut_tf_file(name):
+                if len(files) >= CLOUDCUT_MAX_FILES:
+                    raise ValueError(
+                        f"TOO_MANY_FILES: Terraform project exceeds maximum {CLOUDCUT_MAX_FILES} files cap."
+                    )
+                file_real = os.path.realpath(full)
+                try:
+                    cpath = os.path.commonpath([root_real, file_real])
+                except ValueError as exc:
+                    raise ValueError(f'PATH_TRAVERSAL_BLOCKED: File "{rel}" resolves outside scan root.') from exc
+                if cpath != root_real:
+                    raise ValueError(f'PATH_TRAVERSAL_BLOCKED: File "{rel}" resolves outside scan root.')
+                content, nbytes = _read_regular_file_nofollow(full, rel, CLOUDCUT_MAX_FILE_BYTES)
+                if total_bytes + nbytes > CLOUDCUT_MAX_PROJECT_BYTES:
+                    raise ValueError(
+                        f"PROJECT_TOO_LARGE: Terraform project exceeds 1 MiB "
+                        f'({CLOUDCUT_MAX_PROJECT_BYTES} bytes) aggregate cap at "{rel}".'
+                    )
+                total_bytes += nbytes
+                files.append({"path": rel, "content": content})
+
+    _walk(abs_target, 0)
+
+    if not files:
+        raise ValueError(
+            f'NO_TERRAFORM_FILES: No .tf, .tf.json, .tfvars, or .tfvars.json files found in "{raw_target}".'
+        )
+    return files, total_bytes
+
+
+def _read_saved_api_key() -> str:
+    cfg_path = Path(os.environ.get("DEXMOND_CONFIG_PATH") or (Path.home() / ".dexmond" / "config.json"))
+    if not cfg_path.exists():
+        return ""
+    try:
+        parsed = json.loads(cfg_path.read_text(encoding="utf-8"))
+        if isinstance(parsed, dict) and isinstance(parsed.get("apiKey"), str):
+            return parsed["apiKey"]
+    except Exception:
+        return ""
+    return ""
+
+
+def _redact_secret(text: str, secret: str) -> str:
+    if secret and len(secret) >= 8 and secret in text:
+        return text.replace(secret, "[REDACTED]")
+    return text
+
+
+def _run_cloudcut_scan(
+    target: str,
+    *,
+    severity: str,
+    sign_receipt: bool,
+    raw_base_url: Optional[str],
+    as_json: bool,
+    api_key: str,
+) -> None:
+    sev = str(severity or "low").strip().lower()
+    if sev not in CLOUDCUT_VALID_SEVERITIES:
+        raise ValueError(f'Invalid --severity "{sev}". Expected one of: low, medium, high, critical.')
+    base_url = _validate_safe_base_url(
+        raw_base_url
+        or os.environ.get("DEXMOND_UNIFIED_API_URL")
+        or os.environ.get("DEXMOND_UNIFIED_API_BASE")
+        or DEFAULT_UNIFIED_URL,
+        "--base-url",
+    )
+    files, total_bytes = _collect_cloudcut_terraform_files(target)
+    unified = DexmondUnifiedClient(api_key=api_key, base_url=base_url)
+    result = unified.cloudcut_terraform_scan(
+        terraform_files=files,
+        severity_threshold=sev,
+        include_remediation_diffs=True,
+        sign_receipt=bool(sign_receipt),
+    )
+
+    if as_json:
+        print(json.dumps(result, indent=2))
+        return
+
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    by_sev = summary.get("by_severity") if isinstance(summary.get("by_severity"), dict) else {}
+    print(
+        f"Dexmond CloudCut Terraform v2 Scan — {_sanitize_terminal(result.get('scan_id') or '(unknown)')} "
+        f"({len(files)} file(s), {total_bytes} bytes)"
+    )
+    print(
+        f"Findings: {int(summary.get('total_findings', 0) or 0)} "
+        f"(critical={int(by_sev.get('critical', 0) or 0)}, high={int(by_sev.get('high', 0) or 0)}, "
+        f"medium={int(by_sev.get('medium', 0) or 0)}, low={int(by_sev.get('low', 0) or 0)}) | "
+        f"Active Attack Paths: {int(summary.get('active_attack_paths', 0) or 0)} | "
+        f"Threshold ({_sanitize_terminal(summary.get('severity_threshold') or sev)}): "
+        f"{'EXCEEDED' if summary.get('threshold_exceeded') else 'PASS'}"
+    )
+    receipt = result.get("proof_receipt")
+    if isinstance(receipt, dict) and receipt.get("signature_alg"):
+        print(
+            f"Proof Receipt: {_sanitize_terminal(receipt['signature_alg'])} "
+            f"({_sanitize_terminal(receipt.get('proof_key_id') or 'signed')})"
+        )
+    findings = result.get("findings")
+    if isinstance(findings, list) and findings:
+        rows = [
+            [
+                str(f.get("severity") or "-").upper(),
+                str(f.get("rule_id") or f.get("id") or "-"),
+                str(f.get("resource") or f.get("file") or "-"),
+                str(f.get("title") or f.get("message") or "-"),
+            ]
+            for f in findings
+            if isinstance(f, dict)
+        ]
+        if rows:
+            print("\n" + _format_table(["SEVERITY", "RULE", "RESOURCE", "TITLE"], rows))
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="dexmond-py",
@@ -980,6 +1256,35 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_hash = sub.add_parser("hash", help="Check MD5/SHA-1/SHA-256 against Dexmond MIE live malware catalog")
     p_hash.add_argument("digest", help="Hex MD5, SHA-1, or SHA-256 digest")
 
+    p_cc = sub.add_parser(
+        "cloudcut-scan",
+        help="Scan Terraform (.tf/.tf.json/.tfvars) files or directories with CloudCut Security Engine v2",
+    )
+    p_cc.add_argument("target", help="Terraform file or project directory to scan (refuses symlinks and .. escapes)")
+    p_cc.add_argument(
+        "--severity",
+        default="low",
+        help="Minimum severity threshold: low, medium, high, critical (default: low)",
+    )
+    p_cc.add_argument(
+        "--sign-receipt",
+        dest="sign_receipt",
+        action="store_true",
+        help="Request a post-quantum ML-DSA-65 + Ed25519 compliance proof receipt",
+    )
+    p_cc.add_argument(
+        "--base-url",
+        dest="sub_base_url",
+        default=None,
+        help="Override Unified API base URL (https:// or http:// loopback; default: https://api.dexmond.com)",
+    )
+    p_cc.add_argument(
+        "--json",
+        dest="as_json",
+        action="store_true",
+        help="Emit machine-readable JSON output",
+    )
+
     args = parser.parse_args(argv)
 
     if args.cmd == "init-mcp":
@@ -1009,6 +1314,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             sys.stderr.write(f"Invalid input: {exc}\n")
             return 2
         return 0 if healthy else 1
+
+    if args.cmd == "cloudcut-scan":
+        api_key = args.api_key or os.environ.get("DEXMOND_API_KEY") or _read_saved_api_key()
+        try:
+            _run_cloudcut_scan(
+                args.target,
+                severity=args.severity,
+                sign_receipt=args.sign_receipt,
+                raw_base_url=args.sub_base_url or args.base_url,
+                as_json=args.as_json,
+                api_key=api_key,
+            )
+        except ValueError as exc:
+            sys.stderr.write(f"Invalid input: {_redact_secret(str(exc), api_key)}\n")
+            return 2
+        except DexmondAPIError as exc:
+            sys.stderr.write(f"Dexmond API error ({exc.status}): {_redact_secret(str(exc), api_key)}\n")
+            return 1
+        except OSError as exc:
+            sys.stderr.write(f"Filesystem error: {_redact_secret(str(exc), api_key)}\n")
+            return 1
+        return 0
 
     try:
         client = DexmondClient(api_key=args.api_key, base_url=args.base_url)

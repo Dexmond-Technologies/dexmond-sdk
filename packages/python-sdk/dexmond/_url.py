@@ -32,6 +32,50 @@ def _is_blocked_ipv4(ip: ipaddress.IPv4Address) -> bool:
     return False
 
 
+def _parse_numeric_ipv4(raw: str) -> ipaddress.IPv4Address | None:
+    """Parse decimal, hex, octal, or shorthand IPv4 notations (e.g. 2852039166, 0xa9fea9fe, 0251.0376.0251.0376)."""
+    import re
+
+    if re.fullmatch(r"(?:0x[0-9a-f]+|\d+)", raw, re.IGNORECASE):
+        try:
+            if raw.lower().startswith("0x"):
+                val = int(raw, 16)
+            elif len(raw) > 1 and raw.startswith("0"):
+                val = int(raw, 8)
+            else:
+                val = int(raw, 10)
+            if 0 <= val <= 0xFFFFFFFF:
+                return ipaddress.IPv4Address(val)
+        except ValueError:
+            return ipaddress.IPv4Address(0)
+        return ipaddress.IPv4Address(0)
+
+    parts = raw.split(".")
+    if 2 <= len(parts) <= 4 and all(re.fullmatch(r"(?:0x[0-9a-f]+|0[0-7]*|\d+)", p, re.IGNORECASE) for p in parts):
+        nums = []
+        for p in parts:
+            try:
+                if p.lower().startswith("0x"):
+                    n = int(p, 16)
+                elif len(p) > 1 and p.startswith("0"):
+                    n = int(p, 8)
+                else:
+                    n = int(p, 10)
+            except ValueError:
+                return ipaddress.IPv4Address(0)
+            if n < 0:
+                return ipaddress.IPv4Address(0)
+            nums.append(n)
+        if len(nums) == 4 and all(n <= 255 for n in nums):
+            return ipaddress.IPv4Address((nums[0] << 24) | (nums[1] << 16) | (nums[2] << 8) | nums[3])
+        if len(nums) == 3 and nums[0] <= 255 and nums[1] <= 255 and nums[2] <= 0xFFFF:
+            return ipaddress.IPv4Address((nums[0] << 24) | (nums[1] << 16) | nums[2])
+        if len(nums) == 2 and nums[0] <= 255 and nums[1] <= 0xFFFFFF:
+            return ipaddress.IPv4Address((nums[0] << 24) | nums[1])
+        return ipaddress.IPv4Address(0)
+    return None
+
+
 def _is_blocked_ssrf_host(hostname: str) -> bool:
     raw = (hostname or "").strip().lower().strip("[]").rstrip(".")
     if not raw:
@@ -40,6 +84,9 @@ def _is_blocked_ssrf_host(hostname: str) -> bool:
         return True
     # Strip IPv6 zone identifier if present (e.g. fe80::1%eth0)
     ip_candidate = raw.split("%", 1)[0]
+    numeric_v4 = _parse_numeric_ipv4(ip_candidate)
+    if numeric_v4 is not None:
+        return _is_blocked_ipv4(numeric_v4)
     try:
         ip = ipaddress.ip_address(ip_candidate)
     except ValueError:

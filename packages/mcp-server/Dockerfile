@@ -1,7 +1,7 @@
 FROM node:22-alpine
 
 LABEL org.opencontainers.image.title="Dexmond MCP Server" \
-      org.opencontainers.image.description="Official zero-dependency Dexmond Technologies MCP Server (75 annotated tools: all 44 live Unified API tools + 4 Google Cloud M4 tools + loopback edge bridges)" \
+      org.opencontainers.image.description="Official zero-dependency Dexmond Technologies MCP Server (76 annotated tools: all 44 live Unified API tools, CloudCut v2, 4 Google Cloud M4 tools & loopback edge bridges)" \
       org.opencontainers.image.url="https://dexmond.com/integrations.html" \
       org.opencontainers.image.source="https://github.com/Dexmond-Technologies/dexmond-sdk" \
       org.opencontainers.image.vendor="Dexmond Technologies Ltd" \

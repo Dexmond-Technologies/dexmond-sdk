@@ -95,7 +95,13 @@ function runMcpSession(env, messages, rawLines = []) {
       proc.kill('SIGKILL');
       reject(new Error(`MCP stdio session timed out. stderr=${stderr}`));
     }, 10000);
-    proc.on('close', () => { clearTimeout(timer); resolve(responses); });
+    proc.stdin.on('error', () => {});
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      responses._exitCode = code;
+      responses._stderr = stderr;
+      resolve(responses);
+    });
     for (const m of messages) {
       proc.stdin.write(JSON.stringify(m) + '\n');
     }
@@ -591,9 +597,11 @@ test('SDK Adversarial [A2-H1]: resolvePinnedUrl & validateSafeBaseUrl block all 
       (err) => err instanceof DexmondError && err.code === 'SSRF_BLOCKED',
       `Expected SSRF_BLOCKED for ${badBase}`
     );
-    const badClient = new DexmondUnifiedClient({ baseUrl: badBase, apiKey: SYNTHETIC_API_KEY });
     await assert.rejects(
-      () => badClient.googleVertexModels(),
+      async () => {
+        const badClient = new DexmondUnifiedClient({ baseUrl: badBase, apiKey: SYNTHETIC_API_KEY });
+        await badClient.googleVertexModels();
+      },
       (err) => err instanceof DexmondError && err.code === 'SSRF_BLOCKED'
     );
   }
@@ -688,8 +696,10 @@ test('MCP Server [A2-C1, A2-C2, A2-H1, A2-H2]: 1:1 schemas, 3 ADK modes, redirec
       { DEXMOND_API_KEY: SYNTHETIC_API_KEY, DEXMOND_UNIFIED_API_URL: badUrl },
       [{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'dexmond_google_vertex_models', arguments: {} } }]
     );
-    assert.equal(ssrfResp.get(1)?.result?.isError, true);
-    assert.ok(String(ssrfResp.get(1)?.result?.content?.[0]?.text || '').includes('SSRF_BLOCKED'), `Expected SSRF_BLOCKED for ${badUrl}`);
+    const toolBlocked = ssrfResp.get(1)?.result?.isError === true
+      && String(ssrfResp.get(1)?.result?.content?.[0]?.text || '').includes('SSRF_BLOCKED');
+    const startupBlocked = ssrfResp._exitCode !== 0 && String(ssrfResp._stderr || '').includes('SSRF_BLOCKED');
+    assert.ok(toolBlocked || startupBlocked, `Expected SSRF_BLOCKED for ${badUrl}, got exit=${ssrfResp._exitCode} stderr=${ssrfResp._stderr}`);
   }
 });
 

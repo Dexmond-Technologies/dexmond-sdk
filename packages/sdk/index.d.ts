@@ -1,6 +1,11 @@
 import type {
   ApkInspectParams,
   BillingEconomicsResponse,
+  CloudcutScanOptions,
+  CloudcutSeverityThreshold,
+  CloudcutTerraformFile,
+  CloudcutTerraformScanParams,
+  CloudcutTerraformScanResponse,
   DexmondUnifiedClient,
   DiscoverModulesOptions,
   DroneMissionValidateParams,
@@ -139,6 +144,8 @@ export class DexmondClient {
   googleAdkValidate(payload: GoogleAdkValidatePayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   googleSccExport(payload: GoogleSccExportPayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   googleBigQueryAuditFormat(payload: GoogleBigQueryAuditFormatPayload, opts?: GoogleRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
+  cloudcutTerraformScan(params: CloudcutTerraformScanParams, opts?: CloudcutScanOptions & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
+  getCloudcutScan(scanId: string, opts?: Pick<CloudcutScanOptions, 'extraHeaders'> & UnifiedClientOptions): Promise<CloudcutTerraformScanResponse>;
 }
 export default DexmondClient;
 
@@ -146,6 +153,7 @@ export {
   DEFAULT_UNIFIED_BASE_URL,
   DEFAULT_COMMERCE_BASE_URL,
   GOOGLE_VERTEX_EU_LOCATIONS,
+  CLOUDCUT_SCAN_ID_RE,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,
@@ -161,6 +169,11 @@ export {
   type GoogleAdkValidatePayload,
   type GoogleSccExportPayload,
   type GoogleBigQueryAuditFormatPayload,
+  type CloudcutSeverityThreshold,
+  type CloudcutTerraformFile,
+  type CloudcutTerraformScanParams,
+  type CloudcutScanOptions,
+  type CloudcutTerraformScanResponse,
   type UnifiedToolFormat,
   type UnifiedServiceTier,
   type DiscoverModulesOptions,

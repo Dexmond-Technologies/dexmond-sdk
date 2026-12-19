@@ -31,11 +31,10 @@ jobs:
           node-version: '24'
 
       - name: Verify, Test & Pack @dexmond/mcp-server
-        working-directory: packages/mcp-server
         run: |
-          node --check index.mjs
-          node ../../scripts/test_mcp_stdio.mjs
-          npm pack --dry-run
+          node --check packages/mcp-server/index.mjs
+          node scripts/test_mcp_stdio.mjs
+          (cd packages/mcp-server && npm pack --dry-run)
 
       - name: Publish @dexmond/mcp-server to npm
         if: ${{ startsWith(github.ref, 'refs/tags/mcp-server-v') || (github.event_name == 'workflow_dispatch' && !inputs.dry_run) }}

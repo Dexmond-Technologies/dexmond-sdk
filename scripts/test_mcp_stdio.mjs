@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 75-tool catalog (all 44 live api.dexmond.com/mcp tools
- * + 4 Google Cloud M4 read-only tools + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
+ * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 76-tool catalog (all 44 live api.dexmond.com/mcp tools
+ * + CloudCut Terraform v2 + 4 Google Cloud M4 read-only tools + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
  */
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -124,12 +124,31 @@ const mockServer = http.createServer((req, res) => {
       method: req.method,
       url: req.url,
       auth: req.headers.authorization || '',
+      dexmondKey: req.headers['x-dexmond-key'] || '',
+      apiKey: req.headers['x-api-key'] || '',
       confirm: req.headers['x-dexmond-confirm-action'] || '',
       anthropicKey: req.headers['x-anthropic-key'] || '',
       geminiKey: req.headers['x-gemini-key'] || '',
       rawBody: body,
       body: parsed,
     });
+    if (req.url === '/v1/cloudcut/terraform/scan') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        ok: true,
+        scan_id: 'cc_tf_0123456789abcdef',
+        status: 'completed',
+        engine: 'dexmond-cloudcut-terraform-v2',
+        summary: {
+          total_findings: 1,
+          active_attack_paths: 1,
+          severity_threshold: parsed?.severity_threshold || 'low',
+          threshold_exceeded: true,
+        },
+        findings: [{ rule_id: 'AWS_S3_PUBLIC_ACL', severity: 'critical', resource: 'aws_s3_bucket.data' }],
+      }));
+      return;
+    }
     if (req.url === '/v1/execute') {
       if (parsed?.service_id) {
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -191,6 +210,9 @@ try {
       { jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'dexmond_anthropic_messages', arguments: { model: 'claude-sonnet-4-6', prompt: 'hi', transfer_consent: ['anthropic'] } } },
       { jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'dexmond_gemini_generate', arguments: { model: 'gemini-2.5-flash', prompt: 'hi', transfer_consent: ['gemini'] } } },
       { jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'dexmond_anthropic_messages', arguments: { api_key: 'smuggled', prompt: 'hi', transfer_consent: ['anthropic'] } } },
+      { jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: { terraform_hcl: 'resource "aws_s3_bucket" "data" { acl = "public-read" }', severity_threshold: 'high', include_remediation_diffs: true } } },
+      { jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: {} } },
+      { jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: { terraform_hcl: 'resource "aws_s3_bucket" "x" {}', api_key: 'smuggled_key' } } },
     ]
   );
 
@@ -200,7 +222,7 @@ try {
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 75, `Expected 75 tools (44 live api.dexmond.com/mcp + 4 Google M4 + 27 legacy/bridge), got ${tools.length}`);
+  assert.equal(tools.length, 76, `Expected 76 tools (44 live api.dexmond.com/mcp + CloudCut v2 + 4 Google M4 + 27 legacy/bridge), got ${tools.length}`);
 
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   assert.equal(toolMap.size, tools.length, 'Duplicate tool names detected');
@@ -231,6 +253,14 @@ try {
     assert.equal(t.annotations.openWorldHint, true, `${name} must declare openWorldHint: true`);
   }
   assert.equal(toolMap.get('dexmond_openai_data').annotations.destructiveHint, true);
+
+  // Verify CloudCut Terraform v2 tool annotations & schema hygiene
+  const ccTool = toolMap.get('dexmond_cloudcut_terraform_scan');
+  assert.ok(ccTool, 'Missing dexmond_cloudcut_terraform_scan tool');
+  assert.equal(ccTool.annotations.readOnlyHint, true);
+  assert.equal(ccTool.annotations.destructiveHint, false);
+  assert.equal(ccTool.annotations.idempotentHint, true);
+  assert.equal(ccTool.annotations.openWorldHint, false);
 
   assert.ok(toolMap.has('dexmond_discover_modules'));
   assert.ok(toolMap.has('dexmond_prolab_local_bridge'));
@@ -300,7 +330,20 @@ try {
   assert.equal(responses.get(13)?.result?.isError, true);
   assert.ok(String(responses.get(13)?.result?.content?.[0]?.text || '').includes('API_KEY_IN_ARGUMENTS_FORBIDDEN'));
 
-  assert.equal(capturedRequests.length, 6);
+  // Verify CloudCut Terraform v2 MCP tool happy path, missing-input guard, and credential-smuggling guard
+  const r14 = JSON.parse(responses.get(14)?.result?.content?.[0]?.text || '{}');
+  assert.equal(responses.get(14)?.result?.isError, false);
+  assert.equal(r14.ok, true);
+  assert.equal(r14.scan_id, 'cc_tf_0123456789abcdef');
+  assert.equal(r14.engine, 'dexmond-cloudcut-terraform-v2');
+
+  assert.equal(responses.get(15)?.result?.isError, true);
+  assert.ok(String(responses.get(15)?.result?.content?.[0]?.text || '').includes('MISSING_TERRAFORM_INPUT'));
+
+  assert.equal(responses.get(16)?.result?.isError, true);
+  assert.ok(String(responses.get(16)?.result?.content?.[0]?.text || '').includes('API_KEY_IN_ARGUMENTS_FORBIDDEN'));
+
+  assert.equal(capturedRequests.length, 7);
   assert.equal(capturedRequests[0].auth, 'Bearer prolab-test-secret');
   assert.equal(capturedRequests[0].confirm, '');
   assert.equal(capturedRequests[1].confirm, 'true');
@@ -311,6 +354,11 @@ try {
   assert.equal(capturedRequests[4].rawBody.includes(SYNTHETIC_ANTHROPIC_KEY), false);
   assert.equal(capturedRequests[5].geminiKey, SYNTHETIC_GEMINI_KEY);
   assert.equal(capturedRequests[5].rawBody.includes(SYNTHETIC_GEMINI_KEY), false);
+  assert.equal(capturedRequests[6].method, 'POST');
+  assert.equal(capturedRequests[6].url, '/v1/cloudcut/terraform/scan');
+  assert.equal(capturedRequests[6].dexmondKey, 'dx_live_unit_mcp_test_key');
+  assert.equal(capturedRequests[6].apiKey, 'dx_live_unit_mcp_test_key');
+  assert.equal(capturedRequests[6].rawBody.includes('dx_live_unit_mcp_test_key'), false);
 
   // 2. SSRF Protection: non-loopback bridge URLs MUST fail closed
   const ssrfResponses = await runMcpSession(
