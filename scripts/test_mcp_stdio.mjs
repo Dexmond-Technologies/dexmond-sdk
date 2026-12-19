@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 /**
- * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 76-tool catalog (all 44 live api.dexmond.com/mcp tools
- * + CloudCut Terraform v2 + 4 Google Cloud M4 read-only tools + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
+ * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 79-tool catalog (all 47 live api.dexmond.com/mcp tools
+ * incl. I-10/I-31/I-32 + CloudCut Terraform v2 + 4 Google Cloud M4 read-only tools + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
  */
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import assert from 'node:assert/strict';
 
-const LIVE_44_TOOL_NAMES = [
+const LIVE_47_TOOL_NAMES = [
   'dexmond_discover_modules',
   'dexmond_dlp_scan',
   'dexmond_pq_crypto',
@@ -28,6 +28,7 @@ const LIVE_44_TOOL_NAMES = [
   'dexmond_drone_route_plan',
   'dexmond_sentinel_policy_compile',
   'dexmond_media_render',
+  'dexmond_orbital_lifetime',
   'dexmond_spacexsi_text',
   'dexmond_spacexsi_x_search',
   'dexmond_spacexsi_image',
@@ -48,6 +49,8 @@ const LIVE_44_TOOL_NAMES = [
   'dexmond_anthropic_count_tokens',
   'dexmond_gemini_generate',
   'dexmond_gemini_embeddings',
+  'dexmond_connector_execute',
+  'dexmond_connector_webhook_verify',
   'dexmond_xmod_deliberate',
   'dexmond_atlas_twin',
   'dexmond_atlas_analytics',
@@ -129,6 +132,8 @@ const mockServer = http.createServer((req, res) => {
       confirm: req.headers['x-dexmond-confirm-action'] || '',
       anthropicKey: req.headers['x-anthropic-key'] || '',
       geminiKey: req.headers['x-gemini-key'] || '',
+      connectorCreds: req.headers['x-connector-credentials'] || '',
+      webhookSecret: req.headers['x-webhook-secret'] || '',
       rawBody: body,
       body: parsed,
     });
@@ -158,6 +163,9 @@ const mockServer = http.createServer((req, res) => {
           service_id: parsed.service_id,
           has_anthropic_header: Boolean(req.headers['x-anthropic-key']),
           has_gemini_header: Boolean(req.headers['x-gemini-key']),
+          has_connector_creds_header: Boolean(req.headers['x-connector-credentials']),
+          has_webhook_secret_header: Boolean(req.headers['x-webhook-secret']),
+          confirmed: req.headers['x-dexmond-confirm-action'] === 'true',
         }));
         return;
       }
@@ -181,6 +189,8 @@ const loopbackUrl = `http://127.0.0.1:${port}`;
 
 const SYNTHETIC_ANTHROPIC_KEY = 'unit_' + 'mcp_anthropic_byok_001';
 const SYNTHETIC_GEMINI_KEY = 'unit_' + 'mcp_gemini_byok_001';
+const SYNTHETIC_CONNECTOR_CREDS = Buffer.from(JSON.stringify({ token: 'unit_conn_tok_001' })).toString('base64url');
+const SYNTHETIC_WEBHOOK_SECRET = 'unit_' + 'whsec_mcp_test_001';
 
 try {
   // 1. Standard handshake + loopback bridge calls + Unified API BYOK dispatch + credential-smuggling block
@@ -190,6 +200,8 @@ try {
       DEXMOND_UNIFIED_API_URL: loopbackUrl,
       ANTHROPIC_API_KEY: SYNTHETIC_ANTHROPIC_KEY,
       GEMINI_API_KEY: SYNTHETIC_GEMINI_KEY,
+      DEXMOND_CONNECTOR_CREDENTIALS: SYNTHETIC_CONNECTOR_CREDS,
+      DEXMOND_WEBHOOK_SECRET: SYNTHETIC_WEBHOOK_SECRET,
       PROLAB_BRIDGE_URL: loopbackUrl,
       PROLAB_BRIDGE_TOKEN: 'prolab-test-secret',
       SENTINEL_BRIDGE_URL: loopbackUrl,
@@ -213,6 +225,16 @@ try {
       { jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: { terraform_hcl: 'resource "aws_s3_bucket" "data" { acl = "public-read" }', severity_threshold: 'high', include_remediation_diffs: true } } },
       { jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: {} } },
       { jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: { terraform_hcl: 'resource "aws_s3_bucket" "x" {}', api_key: 'smuggled_key' } } },
+      { jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: { terraform_hcl: 'a'.repeat(1024 * 1024 + 64) } } },
+      { jsonrpc: '2.0', id: 18, method: 'tools/call', params: { name: 'dexmond_cloudcut_terraform_scan', arguments: { terraform_files: [{ path: '../etc/passwd', content: 'resource "aws_s3_bucket" "x" {}' }] } } },
+      { jsonrpc: '2.0', id: 19, method: 'tools/call', params: { name: 'dexmond_orbital_lifetime', arguments: { norad_id: 25544, duration_days: 7 } } },
+      { jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'dexmond_orbital_lifetime', arguments: { norad_id: 0 } } },
+      { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'dexmond_connector_execute', arguments: { provider: 'github', action: 'repos.list', params: { org: 'Dexmond-Technologies' } } } },
+      { jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'dexmond_connector_execute', arguments: { provider: '../admin', action: 'repos.list' } } },
+      { jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'dexmond_connector_execute', arguments: { provider: 'github', action: 'repos.list', credentials: { token: 'smuggled' } } } },
+      { jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'dexmond_connector_webhook_verify', arguments: { provider: 'github', headers: { 'x-hub-signature-256': 'sha256=deadbeef' }, raw_body: '{"event":"ping"}' } } },
+      { jsonrpc: '2.0', id: 25, method: 'tools/call', params: { name: 'dexmond_connector_webhook_verify', arguments: { provider: 'github', headers: { 'x-hub-signature-256': 'sha256=deadbeef' }, raw_body: '{}', webhook_secret: 'smuggled_secret' } } },
+      { jsonrpc: '2.0', id: 26, method: 'tools/call', params: { name: 'dexmond_connector_webhook_verify', arguments: { provider: 'github', headers: { 'x-hub-signature-256': 'sha256=deadbeef' }, raw_body: '{}', now_sec: 1700000000 } } },
     ]
   );
 
@@ -222,18 +244,18 @@ try {
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 76, `Expected 76 tools (44 live api.dexmond.com/mcp + CloudCut v2 + 4 Google M4 + 27 legacy/bridge), got ${tools.length}`);
+  assert.equal(tools.length, 79, `Expected 79 tools (47 live api.dexmond.com/mcp + CloudCut v2 + 4 Google M4 + 27 legacy/bridge), got ${tools.length}`);
 
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   assert.equal(toolMap.size, tools.length, 'Duplicate tool names detected');
 
-  // Verify ALL 44 live api.dexmond.com/mcp tools are present
-  for (const name of LIVE_44_TOOL_NAMES) {
+  // Verify ALL 47 live api.dexmond.com/mcp tools are present
+  for (const name of LIVE_47_TOOL_NAMES) {
     assert.ok(toolMap.has(name), `Missing live api.dexmond.com/mcp tool: ${name}`);
   }
 
-  // Verify MCP 2025-06-18 annotations & zero API-key input arguments across all 75 tools
-  const secretArgRe = /^(?:api[_-]?key|x[_-]?api[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|gemini[_-]?api[_-]?key|xai[_-]?api[_-]?key|access[_-]?token|private[_-]?key|x[_-]?vertex[_-]?access[_-]?token)$/i;
+  // Verify MCP 2025-06-18 annotations & zero API-key input arguments across all 79 tools
+  const secretArgRe = /^(?:api[_-]?key|x[_-]?api[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|gemini[_-]?api[_-]?key|xai[_-]?api[_-]?key|access[_-]?token|private[_-]?key|x[_-]?vertex[_-]?access[_-]?token|webhook[_-]?secret|x[_-]?connector[_-]?credentials|connector[_-]?credentials)$/i;
   for (const t of tools) {
     assert.ok(t.annotations, `Tool ${t.name} missing MCP annotations`);
     assert.equal(typeof t.annotations.title, 'string', `Tool ${t.name} missing annotations.title`);
@@ -254,13 +276,34 @@ try {
   }
   assert.equal(toolMap.get('dexmond_openai_data').annotations.destructiveHint, true);
 
-  // Verify CloudCut Terraform v2 tool annotations & schema hygiene
+  // Verify CloudCut Terraform v2 & I-10 / I-31 / I-32 tool annotations
   const ccTool = toolMap.get('dexmond_cloudcut_terraform_scan');
   assert.ok(ccTool, 'Missing dexmond_cloudcut_terraform_scan tool');
   assert.equal(ccTool.annotations.readOnlyHint, true);
   assert.equal(ccTool.annotations.destructiveHint, false);
   assert.equal(ccTool.annotations.idempotentHint, true);
   assert.equal(ccTool.annotations.openWorldHint, false);
+
+  const i10Tool = toolMap.get('dexmond_orbital_lifetime');
+  assert.ok(i10Tool, 'Missing dexmond_orbital_lifetime (I-10) tool');
+  assert.equal(i10Tool.annotations.readOnlyHint, true);
+  assert.equal(i10Tool.annotations.destructiveHint, false);
+  assert.equal(i10Tool.annotations.idempotentHint, true);
+  assert.equal(i10Tool.annotations.openWorldHint, false);
+
+  const i31Tool = toolMap.get('dexmond_connector_execute');
+  assert.ok(i31Tool, 'Missing dexmond_connector_execute (I-31) tool');
+  assert.equal(i31Tool.annotations.readOnlyHint, false);
+  assert.equal(i31Tool.annotations.destructiveHint, true);
+  assert.equal(i31Tool.annotations.idempotentHint, false);
+  assert.equal(i31Tool.annotations.openWorldHint, true);
+
+  const i32Tool = toolMap.get('dexmond_connector_webhook_verify');
+  assert.ok(i32Tool, 'Missing dexmond_connector_webhook_verify (I-32) tool');
+  assert.equal(i32Tool.annotations.readOnlyHint, true);
+  assert.equal(i32Tool.annotations.destructiveHint, false);
+  assert.equal(i32Tool.annotations.idempotentHint, true);
+  assert.equal(i32Tool.annotations.openWorldHint, false);
 
   assert.ok(toolMap.has('dexmond_discover_modules'));
   assert.ok(toolMap.has('dexmond_prolab_local_bridge'));
@@ -343,7 +386,50 @@ try {
   assert.equal(responses.get(16)?.result?.isError, true);
   assert.ok(String(responses.get(16)?.result?.content?.[0]?.text || '').includes('API_KEY_IN_ARGUMENTS_FORBIDDEN'));
 
-  assert.equal(capturedRequests.length, 7);
+  // Oversized (>1 MiB) and path-traversal negative rejections for dexmond_cloudcut_terraform_scan
+  assert.equal(responses.get(17)?.result?.isError, true);
+  assert.ok(String(responses.get(17)?.result?.content?.[0]?.text || '').includes('PAYLOAD_TOO_LARGE'));
+
+  assert.equal(responses.get(18)?.result?.isError, true);
+  assert.ok(String(responses.get(18)?.result?.content?.[0]?.text || '').includes('INVALID_PATH_PARAM'));
+
+  // I-10 (dexmond_orbital_lifetime) happy path & invalid norad_id rejection
+  const r19 = JSON.parse(responses.get(19)?.result?.content?.[0]?.text || '{}');
+  assert.equal(responses.get(19)?.result?.isError, false);
+  assert.equal(r19.ok, true);
+  assert.equal(r19.service_id, 'I-10');
+
+  assert.equal(responses.get(20)?.result?.isError, true);
+  assert.ok(String(responses.get(20)?.result?.content?.[0]?.text || '').includes('INVALID_PARAMS'));
+
+  // I-31 (dexmond_connector_execute) happy path, path-traversal provider block, & credential smuggling block
+  const r21 = JSON.parse(responses.get(21)?.result?.content?.[0]?.text || '{}');
+  assert.equal(responses.get(21)?.result?.isError, false);
+  assert.equal(r21.ok, true);
+  assert.equal(r21.service_id, 'I-31');
+  assert.equal(r21.has_connector_creds_header, true);
+  assert.equal(r21.confirmed, false);
+
+  assert.equal(responses.get(22)?.result?.isError, true);
+  assert.ok(String(responses.get(22)?.result?.content?.[0]?.text || '').includes('INVALID_CONNECTOR_PROVIDER'));
+
+  assert.equal(responses.get(23)?.result?.isError, true);
+  assert.ok(String(responses.get(23)?.result?.content?.[0]?.text || '').includes('API_KEY_IN_ARGUMENTS_FORBIDDEN'));
+
+  // I-32 (dexmond_connector_webhook_verify) happy path, smuggled webhook_secret block, & now_sec replay-tamper block
+  const r24 = JSON.parse(responses.get(24)?.result?.content?.[0]?.text || '{}');
+  assert.equal(responses.get(24)?.result?.isError, false);
+  assert.equal(r24.ok, true);
+  assert.equal(r24.service_id, 'I-32');
+  assert.equal(r24.has_webhook_secret_header, true);
+
+  assert.equal(responses.get(25)?.result?.isError, true);
+  assert.ok(String(responses.get(25)?.result?.content?.[0]?.text || '').includes('API_KEY_IN_ARGUMENTS_FORBIDDEN'));
+
+  assert.equal(responses.get(26)?.result?.isError, true);
+  assert.ok(String(responses.get(26)?.result?.content?.[0]?.text || '').includes('FORBIDDEN_REPLAY_PARAM'));
+
+  assert.equal(capturedRequests.length, 10);
   assert.equal(capturedRequests[0].auth, 'Bearer prolab-test-secret');
   assert.equal(capturedRequests[0].confirm, '');
   assert.equal(capturedRequests[1].confirm, 'true');
@@ -359,6 +445,13 @@ try {
   assert.equal(capturedRequests[6].dexmondKey, 'dx_live_unit_mcp_test_key');
   assert.equal(capturedRequests[6].apiKey, 'dx_live_unit_mcp_test_key');
   assert.equal(capturedRequests[6].rawBody.includes('dx_live_unit_mcp_test_key'), false);
+  assert.equal(capturedRequests[7].body?.service_id, 'I-10');
+  assert.equal(capturedRequests[8].body?.service_id, 'I-31');
+  assert.equal(capturedRequests[8].connectorCreds, SYNTHETIC_CONNECTOR_CREDS);
+  assert.equal(capturedRequests[8].rawBody.includes(SYNTHETIC_CONNECTOR_CREDS), false);
+  assert.equal(capturedRequests[9].body?.service_id, 'I-32');
+  assert.equal(capturedRequests[9].webhookSecret, SYNTHETIC_WEBHOOK_SECRET);
+  assert.equal(capturedRequests[9].rawBody.includes(SYNTHETIC_WEBHOOK_SECRET), false);
 
   // 2. SSRF Protection: non-loopback bridge URLs MUST fail closed
   const ssrfResponses = await runMcpSession(
@@ -380,7 +473,7 @@ try {
 
   console.log(
     `MCP STDIO HANDSHAKE PASS: ${init.serverInfo.name} v${init.serverInfo.version} ` +
-    `(${tools.length} tools incl. all 44 live api.dexmond.com/mcp tools, ${prompts.length} prompts, ${resources.length} resources, BYOK env headers, cred-arg guard, loopback bridges & SSRF guard verified)`
+    `(${tools.length} tools incl. all 47 live api.dexmond.com/mcp tools, ${prompts.length} prompts, ${resources.length} resources, BYOK env headers, cred-arg guard, loopback bridges & SSRF guard verified)`
   );
 } finally {
   mockServer.close();

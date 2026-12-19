@@ -1,22 +1,24 @@
 #!/usr/bin/env node
 /**
  * Official Dexmond Technologies MCP Server v2.8.0 (Zero-Dependency stdio JSON-RPC 2.0)
- * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 44 live api.dexmond.com/mcp tools
- * + CloudCut v2 + 4 Google Cloud M4 read-only tools + Legacy Aliases & Local Loopback Edge Bridges: 76 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
+ * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 47 live api.dexmond.com/mcp tools
+ * incl. Elysium Orbital Lifetime I-10 & Third-Party Connectors I-31/I-32 + CloudCut v2 + 4 Google Cloud M4 read-only tools + Legacy Aliases & Local Loopback Edge Bridges: 79 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
  * to Claude, Cursor, Antigravity & AI Agents.
  *
  * Environment variables:
- *   DEXMOND_API_KEY          (required for metered cloud tools: dx_live_... from https://dexmond.com/dashboard.html#developer)
- *   DEXMOND_API_URL          (optional: defaults to https://dexmond.com/api/v1/commerce.php)
- *   DEXMOND_UNIFIED_API_URL  (optional: defaults to https://api.dexmond.com)
- *   PROLAB_BRIDGE_URL        (optional loopback-only: defaults to http://127.0.0.1:18765)
- *   PROLAB_BRIDGE_TOKEN      (required for authenticated Android ProLab Local Agent Bridge calls)
- *   SENTINEL_BRIDGE_URL      (optional loopback-only: defaults to http://127.0.0.1:18766)
- *   SENTINEL_BRIDGE_TOKEN    (required for authenticated Sentinel 2.0 Edge Agent Bridge calls)
- *   OPENAI_API_KEY           (optional BYOK key forwarded via X-OpenAI-Key header; never pass in tool args)
- *   ANTHROPIC_API_KEY        (optional BYOK key forwarded via X-Anthropic-Key header; never pass in tool args)
- *   GEMINI_API_KEY           (optional BYOK key forwarded via X-Gemini-Key header; never pass in tool args)
- *   XAI_API_KEY              (optional BYOK key forwarded via X-XAI-Key header; never pass in tool args)
+ *   DEXMOND_API_KEY               (required for metered cloud tools: dx_live_... from https://dexmond.com/dashboard.html#developer)
+ *   DEXMOND_API_URL               (optional: defaults to https://dexmond.com/api/v1/commerce.php)
+ *   DEXMOND_UNIFIED_API_URL       (optional: defaults to https://api.dexmond.com)
+ *   PROLAB_BRIDGE_URL             (optional loopback-only: defaults to http://127.0.0.1:18765)
+ *   PROLAB_BRIDGE_TOKEN           (required for authenticated Android ProLab Local Agent Bridge calls)
+ *   SENTINEL_BRIDGE_URL           (optional loopback-only: defaults to http://127.0.0.1:18766)
+ *   SENTINEL_BRIDGE_TOKEN         (required for authenticated Sentinel 2.0 Edge Agent Bridge calls)
+ *   OPENAI_API_KEY                (optional BYOK key forwarded via X-OpenAI-Key header; never pass in tool args)
+ *   ANTHROPIC_API_KEY             (optional BYOK key forwarded via X-Anthropic-Key header; never pass in tool args)
+ *   GEMINI_API_KEY                (optional BYOK key forwarded via X-Gemini-Key header; never pass in tool args)
+ *   XAI_API_KEY                   (optional BYOK key forwarded via X-XAI-Key header; never pass in tool args)
+ *   DEXMOND_CONNECTOR_CREDENTIALS (optional BYOK JSON/base64url forwarded via X-Connector-Credentials header for I-31; never pass in tool args)
+ *   DEXMOND_WEBHOOK_SECRET        (optional webhook signing secret forwarded via X-Webhook-Secret header for I-32; never pass in tool args)
  */
 
 import readline from 'node:readline';
@@ -28,6 +30,7 @@ const CLOUDCUT_MCP_MAX_FILES = 128;
 const CLOUDCUT_MCP_MAX_FILE_BYTES = 256 * 1024;
 const CLOUDCUT_MCP_MAX_TOTAL_BYTES = 1024 * 1024;
 const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
+const CONNECTOR_PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MCP_CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
 
 function isBlockedIpv4Tuple(a, b) {
@@ -136,6 +139,8 @@ function scrubMcpSecrets(text) {
     'ANTHROPIC_API_KEY',
     'GEMINI_API_KEY',
     'XAI_API_KEY',
+    'DEXMOND_CONNECTOR_CREDENTIALS',
+    'DEXMOND_WEBHOOK_SECRET',
     'PROLAB_BRIDGE_TOKEN',
     'SENTINEL_BRIDGE_TOKEN',
   ];
@@ -148,6 +153,8 @@ function scrubMcpSecrets(text) {
   out = out
     .replace(/\b(dx_(?:live|test)_[A-Za-z0-9_-]{8,})\b/g, '[REDACTED]')
     .replace(/\b(sk-(?:proj-|ant-)?[A-Za-z0-9_-]{12,})\b/g, '[REDACTED]')
+    .replace(/\bX-Connector-Credentials\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Connector-Credentials=[REDACTED]')
+    .replace(/\bX-Webhook-Secret\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Webhook-Secret=[REDACTED]')
     .replace(/(Authorization:\s*Bearer\s+)[^\s"']+/gi, '$1[REDACTED]');
   return out;
 }
@@ -1176,6 +1183,41 @@ const TOOLS = [
         }
       },
       "additionalProperties": true
+    }
+  },
+  {
+    "name": "dexmond_orbital_lifetime",
+    "service": "unified",
+    "operation": "orbital_lifetime",
+    "unifiedServiceId": "I-10",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[I-10 | 15 cr | min_plan=pro] Elysium Orbital Lifetime Estimate (SGP4): Engineering SGP4 estimate from a 69-char two-line element (line1, line2) or CelesTrak NORAD catalog ID (1-99999) over a 1-30 day window. Not certified for flight, conjunction, or debris compliance.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "norad_id": {
+          "type": "integer",
+          "description": "NORAD satellite catalog number (1-99999)."
+        },
+        "line1": {
+          "type": "string",
+          "description": "69-character TLE line 1."
+        },
+        "line2": {
+          "type": "string",
+          "description": "69-character TLE line 2."
+        },
+        "duration_days": {
+          "type": "number",
+          "description": "Propagation window in days (1-30)."
+        }
+      },
+      "additionalProperties": false
     }
   },
   {
@@ -2664,6 +2706,100 @@ const TOOLS = [
     "byokHeader": "X-Gemini-Key"
   },
   {
+    "name": "dexmond_connector_execute",
+    "service": "unified",
+    "operation": "connector_execute",
+    "unifiedServiceId": "I-31",
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    },
+    "description": "[I-31 | 4 cr | min_plan=starter] Third-Party Enterprise Connectors Execution API (27 Customer-BYOK Providers): Execute an action on a customer-owned BYOK/OAuth2 enterprise connector using a tenant connection_id or DEXMOND_CONNECTOR_CREDENTIALS host env header (never pass credentials in tool arguments).",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "provider",
+        "action"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Connector provider slug (e.g. github, slack, stripe, cloudflare, datadog, crowdstrike)."
+        },
+        "action": {
+          "type": "string",
+          "description": "Provider operation/action name (or 'validate' to validate connection)."
+        },
+        "connection_id": {
+          "type": "string",
+          "description": "Tenant-scoped encrypted connection ID (preferred over raw headers)."
+        },
+        "params": {
+          "type": "object",
+          "description": "Action-specific non-secret parameters."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Estimate credits without upstream execution."
+        },
+        "sign_receipt": {
+          "type": "boolean",
+          "description": "Attach an ML-DSA-65 proof receipt."
+        }
+      },
+      "additionalProperties": false
+    },
+    "byokEnv": "DEXMOND_CONNECTOR_CREDENTIALS",
+    "byokHeader": "X-Connector-Credentials"
+  },
+  {
+    "name": "dexmond_connector_webhook_verify",
+    "service": "unified",
+    "operation": "connector_webhook_verify",
+    "unifiedServiceId": "I-32",
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "description": "[I-32 | 1 cr | min_plan=starter] Third-Party Connector Webhook Signature Verification: Timing-safe webhook signature verification and replay-window validation across all 27 third-party connectors. Configure signing secret via DEXMOND_WEBHOOK_SECRET host env (forwarded as X-Webhook-Secret header; never pass secrets in arguments).",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "provider",
+        "headers"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "description": "Connector provider slug (e.g. github, stripe, slack, twilio)."
+        },
+        "headers": {
+          "type": "object",
+          "description": "Inbound HTTP headers map from the webhook delivery."
+        },
+        "raw_body": {
+          "type": "string",
+          "description": "Exact raw HTTP request body string used for signature computation."
+        },
+        "payload": {
+          "type": "object",
+          "description": "Parsed JSON webhook payload (when raw_body is unavailable)."
+        },
+        "url": {
+          "type": "string",
+          "description": "Full webhook destination URL (required for providers like Twilio)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "byokEnv": "DEXMOND_WEBHOOK_SECRET",
+    "byokHeader": "X-Webhook-Secret"
+  },
+  {
     "name": "dexmond_xmod_deliberate",
     "service": "unified",
     "operation": "xmod_deliberate",
@@ -3263,7 +3399,7 @@ function send(obj) {
 
 const MODULES_URL = API_URL.replace(/\/commerce\.php$/, '/modules.php');
 
-const FORBIDDEN_CREDENTIAL_ARG_RE = /^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?(?:api[_-]?)?key|x[_-]?dexmond[_-]?key|openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|access[_-]?token|vertex[_-]?access[_-]?token|x[_-]?vertex[_-]?access[_-]?token|oauth[_-]?token|bearer[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|wif[_-]?token|oidc[_-]?token|token|jwt|authorization|proxy[_-]?authorization|credentials|gcp[_-]?credentials|service[_-]?account|private[_-]?key|private[_-]?key[_-]?id|service[_-]?account[_-]?(?:key|json|credentials?)|google[_-]?application[_-]?credentials)$/i;
+const FORBIDDEN_CREDENTIAL_ARG_RE = /^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?(?:api[_-]?)?key|x[_-]?dexmond[_-]?key|openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|webhook[_-]?secret|x[_-]?webhook[_-]?secret|origin[_-]?secret|aws[_-]?secret[_-]?access[_-]?key|secret[_-]?access[_-]?key|connector[_-]?credentials|x[_-]?connector[_-]?credentials|access[_-]?token|vertex[_-]?access[_-]?token|x[_-]?vertex[_-]?access[_-]?token|oauth[_-]?token|bearer[_-]?token|refresh[_-]?token|id[_-]?token|auth[_-]?token|wif[_-]?token|oidc[_-]?token|session[_-]?token|claim[_-]?token|token|jwt|authorization|proxy[_-]?authorization|credentials|gcp[_-]?credentials|service[_-]?account|private[_-]?key|private[_-]?key[_-]?id|service[_-]?account[_-]?(?:key|json|credentials?)|google[_-]?application[_-]?credentials|password|passwd|pat|secret)$/i;
 const FORBIDDEN_QUERY_CREDENTIAL_RE = /^(?:access[_-]?token|key|api[_-]?key|token|auth|secret|x[_-]?vertex[_-]?access[_-]?token|private[_-]?key)$/i;
 const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
@@ -3634,6 +3770,110 @@ async function invokeDexmond(tool, args) {
     };
   }
   if (tool.unifiedServiceId) {
+    if (tool.unifiedServiceId === 'I-10') {
+      const a = args || {};
+      const hasL1 = a.line1 !== undefined;
+      const hasL2 = a.line2 !== undefined;
+      const hasNorad = a.norad_id !== undefined;
+      let errMsg = '';
+      if ((hasL1 || hasL2) && (typeof a.line1 !== 'string' || typeof a.line2 !== 'string')) {
+        errMsg = 'INVALID_PARAMS: line1 and line2 must both be 69-character TLE strings.';
+      } else if (hasL1 && (a.line1.trim().length !== 69 || a.line2.trim().length !== 69)) {
+        errMsg = 'TLE_INVALID: TLE lines must be exactly 69 characters.';
+      } else if (hasNorad && (!Number.isInteger(a.norad_id) || a.norad_id < 1 || a.norad_id > 99999)) {
+        errMsg = 'INVALID_PARAMS: norad_id must be an integer from 1 to 99999.';
+      } else if (hasL1 && hasNorad) {
+        const digits = a.line1.trim().slice(2, 7).trim();
+        if (/^\d+$/.test(digits) && Number(digits) !== a.norad_id) {
+          errMsg = 'NORAD_MISMATCH: norad_id does not match the TLE catalog number.';
+        }
+      } else if (!hasL1 && !hasNorad) {
+        errMsg = 'INVALID_PARAMS: Provide line1 and line2, or a norad_id.';
+      }
+      if (!errMsg && a.duration_days !== undefined) {
+        if (typeof a.duration_days !== 'number' || !Number.isFinite(a.duration_days) || a.duration_days < 1 || a.duration_days > 30) {
+          errMsg = 'INVALID_PARAMS: duration_days must be a finite number from 1 to 30.';
+        }
+      }
+      if (errMsg) {
+        return {
+          isError: true,
+          content: [{ type: 'text', text: JSON.stringify({ ok: false, error: errMsg.split(':', 1)[0], message: errMsg }, null, 2) }],
+        };
+      }
+    }
+    if (tool.unifiedServiceId === 'I-31' || tool.unifiedServiceId === 'I-32') {
+      const a = args || {};
+      const rawProv = typeof a.provider === 'string' ? a.provider.trim().toLowerCase() : '';
+      if (!rawProv || !CONNECTOR_PROVIDER_RE.test(rawProv)) {
+        return {
+          isError: true,
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              ok: false,
+              error: 'INVALID_CONNECTOR_PROVIDER',
+              message: 'provider must match ^[a-z0-9][a-z0-9_-]{0,63}$ (path traversal and special characters rejected).',
+            }, null, 2),
+          }],
+        };
+      }
+      if (tool.unifiedServiceId === 'I-31') {
+        if (typeof a.action !== 'string' || !a.action.trim() || MCP_CONTROL_CHAR_RE.test(a.action)) {
+          return {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: false,
+                error: 'INVALID_PARAMS',
+                message: 'dexmond_connector_execute requires a non-empty string action.',
+              }, null, 2),
+            }],
+          };
+        }
+      } else {
+        if (Object.prototype.hasOwnProperty.call(a, 'now_sec')) {
+          return {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: false,
+                error: 'FORBIDDEN_REPLAY_PARAM',
+                message: 'Caller-supplied now_sec is forbidden on I-32 webhook verification.',
+              }, null, 2),
+            }],
+          };
+        }
+        if (!a.headers || typeof a.headers !== 'object' || Array.isArray(a.headers)) {
+          return {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: false,
+                error: 'INVALID_PARAMS',
+                message: 'dexmond_connector_webhook_verify requires a headers object.',
+              }, null, 2),
+            }],
+          };
+        }
+        if (typeof a.raw_body !== 'string' && a.payload === undefined) {
+          return {
+            isError: true,
+            content: [{
+              type: 'text',
+              text: JSON.stringify({
+                ok: false,
+                error: 'INVALID_PARAMS',
+                message: 'dexmond_connector_webhook_verify requires raw_body (string) or payload.',
+              }, null, 2),
+            }],
+          };
+        }
+      }
+    }
     const headers = {
       'Content-Type': 'application/json',
       'X-Dexmond-Key': API_KEY,
@@ -3757,8 +3997,8 @@ const PROMPTS = [
 const RESOURCES = [
   {
     uri: 'dexmond://catalog/tools',
-    name: 'Dexmond MCP Tool Catalog (76 Tools)',
-    description: 'Live JSON catalog of all 76 annotated tools (all 44 live api.dexmond.com/mcp Unified API tools including SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Sentinel, MIE, AUTODRONE, ATLAS, CloudCut Terraform v2, plus 4 Google Cloud M4 read-only tools, legacy aliases & local loopback edge bridges).',
+    name: 'Dexmond MCP Tool Catalog (79 Tools)',
+    description: 'Live JSON catalog of all 79 annotated tools (all 47 live api.dexmond.com/mcp Unified API tools including Elysium I-10, SpaceXSI, OpenAI, Anthropic Claude, Google Gemini, Third-Party Connectors I-31/I-32, Sentinel, MIE, AUTODRONE, ATLAS, CloudCut Terraform v2, plus 4 Google Cloud M4 read-only tools, legacy aliases & local loopback edge bridges).',
     mimeType: 'application/json',
   },
   {

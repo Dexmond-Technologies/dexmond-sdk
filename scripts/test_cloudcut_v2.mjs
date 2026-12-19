@@ -7,7 +7,7 @@
  *  - Header-only API key forwarding (never in URL query string or request body)
  *  - `dexmond cloudcut-scan` CLI: recursive `.tf`/`.tf.json`/`.tfvars` collection, symlink refusal, `..` traversal refusal,
  *    256 KiB/file & 1 MiB project caps, `--severity`, `--sign-receipt`, `--json`, and zero `DEXMOND_API_KEY` echoing
- *  - `dexmond-mcp-audit` 100/100 Grade A self-audit of `@dexmond/mcp-server` (76 tools incl. `dexmond_cloudcut_terraform_scan` & 4 Google Cloud M4 tools)
+ *  - `dexmond-mcp-audit` 100/100 Grade A self-audit of `@dexmond/mcp-server` (79 tools incl. `dexmond_cloudcut_terraform_scan`, `I-10`, `I-31`, `I-32` & 4 Google Cloud M4 tools)
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -389,7 +389,7 @@ try {
   );
   assert.equal(auditRes.status, 0, `dexmond-mcp-audit failed: stdout=${auditRes.stdout} stderr=${auditRes.stderr}`);
   const auditReport = JSON.parse(auditRes.stdout);
-  assert.equal(auditReport.toolsAudited, 76, `Expected 76 audited MCP tools, got ${auditReport.toolsAudited}`);
+  assert.equal(auditReport.toolsAudited, 79, `Expected 79 audited MCP tools, got ${auditReport.toolsAudited}`);
   assert.equal(auditReport.trustScore, 100, `Expected trustScore 100, got ${auditReport.trustScore}`);
   assert.equal(auditReport.grade, 'A', `Expected Grade A, got ${auditReport.grade}`);
   assert.equal(auditReport.findingsCount, 0, `Expected 0 findings, got ${JSON.stringify(auditReport.findings)}`);
@@ -397,7 +397,7 @@ try {
   console.log(
     'CLOUDCUT V2 JS SDK + CLI + MCP SELF-AUDIT PASS: '
     + 'cloudcutTerraformScan, getCloudcutScan, scanId regex guard, header-only auth, '
-    + 'CLI symlink/traversal/256KiB/1MiB/no-key-echo guards, and dexmond-mcp-audit 100/100 Grade A (76 tools) verified'
+    + 'CLI symlink/traversal/256KiB/1MiB/no-key-echo guards, and dexmond-mcp-audit 100/100 Grade A (79 tools) verified'
   );
 } finally {
   mockServer.close();

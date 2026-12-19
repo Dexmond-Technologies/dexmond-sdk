@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -31,19 +32,81 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 _RESERVED_AUTH_HEADERS = frozenset({"x-dexmond-key", "x-api-key", "content-type"})
 _DEX_KEY_TOKEN_RE = re.compile(r"\b(dx_(?:live|test)_[A-Za-z0-9_-]{8,})\b")
+_SECRET_HEADER_NAMES = frozenset(
+    {
+        "authorization",
+        "x-api-key",
+        "x-dexmond-key",
+        "x-openai-key",
+        "x-anthropic-key",
+        "x-gemini-key",
+        "x-xai-key",
+        "x-upstream-api-key",
+        "x-upstream-authorization",
+        "x-connector-credentials",
+        "x-webhook-secret",
+    }
+)
+_EMBEDDED_CRED_KEY_RE = re.compile(
+    r"^(?:api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?key|x[_-]?dexmond[_-]?key|"
+    r"openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|"
+    r"anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|"
+    r"gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|"
+    r"xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|"
+    r"upstream[_-]?api[_-]?key|client[_-]?secret|"
+    r"webhook[_-]?secret|x[_-]?webhook[_-]?secret|origin[_-]?secret|"
+    r"aws[_-]?secret[_-]?access[_-]?key|secret[_-]?access[_-]?key|"
+    r"connector[_-]?credentials|x[_-]?connector[_-]?credentials|"
+    r"access[_-]?token|refresh[_-]?token|bearer[_-]?token|auth[_-]?token|"
+    r"session[_-]?token|claim[_-]?token|private[_-]?key|authorization|"
+    r"credentials|password|passwd|pat|secret)$",
+    re.IGNORECASE,
+)
 
 
-def _scrub_secret_obj(val: Any, api_key: str) -> Any:
+def _scrub_secret_obj(val: Any, api_key: str, extra_secrets: Sequence[str] = ()) -> Any:
     if isinstance(val, str):
         s = val
         if api_key and len(api_key) >= 8 and api_key in s:
             s = s.replace(api_key, "[REDACTED]")
+        for sec in extra_secrets:
+            if isinstance(sec, str) and len(sec) >= 6 and sec in s:
+                s = s.replace(sec, "[REDACTED]")
         return _DEX_KEY_TOKEN_RE.sub("[REDACTED]", s)
     if isinstance(val, list):
-        return [_scrub_secret_obj(x, api_key) for x in val]
+        return [_scrub_secret_obj(x, api_key, extra_secrets) for x in val]
     if isinstance(val, dict):
-        return {k: _scrub_secret_obj(v, api_key) for k, v in val.items()}
+        return {k: _scrub_secret_obj(v, api_key, extra_secrets) for k, v in val.items()}
     return val
+
+
+def _collect_header_secrets(headers: Dict[str, str]) -> List[str]:
+    out: List[str] = []
+    for k, v in headers.items():
+        if not isinstance(v, str) or not v.strip():
+            continue
+        if k.lower() in _SECRET_HEADER_NAMES:
+            val = v.strip()
+            out.append(val)
+            if val.lower().startswith("bearer "):
+                out.append(val[7:].strip())
+    return out
+
+
+def _assert_no_embedded_creds(val: Any, depth: int = 0) -> None:
+    if depth > 10:
+        raise ValueError("Params nesting depth exceeded security ceiling.")
+    if isinstance(val, list):
+        for item in val:
+            _assert_no_embedded_creds(item, depth + 1)
+    elif isinstance(val, dict):
+        for k, v in val.items():
+            if isinstance(k, str) and _EMBEDDED_CRED_KEY_RE.match(k.strip()):
+                raise ValueError(
+                    f'Embedded credential field "{k}" is forbidden in request body; '
+                    "pass credentials strictly via HTTP headers (connector_credentials / webhook_secret)."
+                )
+            _assert_no_embedded_creds(v, depth + 1)
 
 DEFAULT_UNIFIED_BASE_URL = "https://api.dexmond.com"
 DEFAULT_COMMERCE_BASE_URL = "https://dexmond.com"
@@ -66,7 +129,84 @@ _ENCODED_TRAVERSAL_RE = re.compile(r"%2e%2e|%2f|%5c", re.IGNORECASE)
 _ENCODED_SEG_RE = re.compile(r"%2e|%2f|%5c", re.IGNORECASE)
 CLOUDCUT_SCAN_ID_RE = re.compile(r"\Acc_tf_[0-9a-f]{16}\Z")
 CLOUDCUT_VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
+CONNECTOR_PROVIDER_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
+
+
+def _validate_connector_provider(provider: str) -> str:
+    if not isinstance(provider, str):
+        raise ValueError("Connector provider must be a non-empty slug string (e.g. 'github', 'slack').")
+    clean = provider.strip().lower()
+    if not CONNECTOR_PROVIDER_RE.fullmatch(clean):
+        raise ValueError(
+            f'Invalid connector provider "{provider}": must match ^[a-z0-9][a-z0-9_-]{{0,63}}$ '
+            "(path traversal and special characters rejected)."
+        )
+    return clean
+
+
+def _encode_connector_credentials_header(creds: Any) -> str:
+    if creds is None:
+        return ""
+    if isinstance(creds, str):
+        trimmed = creds.strip()
+        if not trimmed:
+            return ""
+        return _validate_header_string(trimmed, "X-Connector-Credentials")
+    if isinstance(creds, dict):
+        if not creds:
+            raise ValueError("connector_credentials dict must not be empty.")
+        raw = json.dumps(creds, separators=(",", ":")).encode("utf-8")
+        encoded = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        return _validate_header_string(encoded, "X-Connector-Credentials")
+    raise ValueError("connector_credentials must be a dict or JSON/base64url string.")
+
+
+def _validate_orbital_lifetime_params(
+    *,
+    norad_id: Optional[int] = None,
+    line1: Optional[str] = None,
+    line2: Optional[str] = None,
+    duration_days: Optional[float] = None,
+) -> Dict[str, Any]:
+    has_l1 = line1 is not None
+    has_l2 = line2 is not None
+    has_norad = norad_id is not None
+    if (has_l1 or has_l2) and (not isinstance(line1, str) or not isinstance(line2, str)):
+        raise ValueError("line1 and line2 must both be 69-character TLE strings.")
+    out: Dict[str, Any] = {}
+    tle_catalog: Optional[int] = None
+    if has_l1:
+        if not isinstance(line1, str) or not isinstance(line2, str):
+            raise ValueError("line1 and line2 must both be 69-character TLE strings.")
+        l1 = line1.strip()
+        l2 = line2.strip()
+        if len(l1) != 69 or len(l2) != 69:
+            raise ValueError("TLE lines must be exactly 69 characters.")
+        digits = l1[2:7].strip()
+        if digits.isdigit():
+            tle_catalog = int(digits)
+        out["line1"] = l1
+        out["line2"] = l2
+    if has_norad:
+        if isinstance(norad_id, bool) or not isinstance(norad_id, int) or norad_id < 1 or norad_id > 99999:
+            raise ValueError("norad_id must be an integer from 1 to 99999.")
+        if has_l1 and tle_catalog is not None and tle_catalog != norad_id:
+            raise ValueError("norad_id does not match the TLE catalog number.")
+        out["norad_id"] = norad_id
+    if not has_l1 and not has_norad:
+        raise ValueError("Provide line1 and line2, or a norad_id.")
+    if duration_days is not None:
+        if (
+            isinstance(duration_days, bool)
+            or not isinstance(duration_days, (int, float))
+            or not math.isfinite(duration_days)
+            or duration_days < 1
+            or duration_days > 30
+        ):
+            raise ValueError("duration_days must be a finite number from 1 to 30.")
+        out["duration_days"] = duration_days
+    return out
 
 
 def _validate_cloudcut_scan_id(scan_id: str) -> str:
@@ -416,6 +556,43 @@ def get_billing_economics(
     return _http_get_json(endpoint, timeout=timeout)
 
 
+class _CloudcutNamespace:
+    def __init__(self, client: "DexmondUnifiedClient") -> None:
+        self._client = client
+
+    def terraform_scan(self, params: Optional[Dict[str, Any]] = None, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.cloudcut_terraform_scan(params, **kwargs)
+
+    def get_scan(self, scan_id: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.get_cloudcut_scan(scan_id, **kwargs)
+
+
+class _ConnectorsNamespace:
+    def __init__(self, client: "DexmondUnifiedClient") -> None:
+        self._client = client
+
+    def list(self) -> Dict[str, Any]:
+        return self._client.list_connectors()
+
+    def health(self) -> Dict[str, Any]:
+        return self._client.get_connectors_health()
+
+    def describe(self, provider: str) -> Dict[str, Any]:
+        return self._client.describe_connector(provider)
+
+    def list_connections(self, *, extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        return self._client.list_connector_connections(extra_headers=extra_headers)
+
+    def validate(self, provider: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.validate_connector(provider, **kwargs)
+
+    def execute(self, provider: str, action: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.execute_connector(provider, action, **kwargs)
+
+    def verify_webhook(self, provider: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.verify_connector_webhook(provider, **kwargs)
+
+
 class DexmondUnifiedClient:
     """Zero-dependency client for Dexmond Unified Commercial API v1.4 (`https://api.dexmond.com`)."""
 
@@ -432,6 +609,8 @@ class DexmondUnifiedClient:
         )
         self.timeout = timeout
         self.max_retries = max_retries
+        self.cloudcut = _CloudcutNamespace(self)
+        self.connectors = _ConnectorsNamespace(self)
 
     # --- Public / Discovery endpoints ---
 
@@ -746,6 +925,227 @@ class DexmondUnifiedClient:
             "GET",
             f"{self.base_url}/v1/cloudcut/scans/{encoded}",
             extra_headers=headers or None,
+        )
+
+    # --- I-10: Elysium Orbital Lifetime Estimate (SGP4) ---
+
+    def estimate_orbital_lifetime(
+        self,
+        *,
+        norad_id: Optional[int] = None,
+        line1: Optional[str] = None,
+        line2: Optional[str] = None,
+        duration_days: Optional[float] = None,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-10: Engineering SGP4 orbital lifetime estimate (`POST /v1/execute`, `service_id="I-10"`)."""
+        cleaned = _validate_orbital_lifetime_params(
+            norad_id=norad_id,
+            line1=line1,
+            line2=line2,
+            duration_days=duration_days,
+        )
+        return self.execute(
+            "I-10",
+            cleaned,
+            sign_receipt=sign_receipt,
+            dry_run=dry_run,
+            idempotency_key=idempotency_key,
+            extra_headers=extra_headers,
+        )
+
+    # --- I-31 & I-32: Third-Party Enterprise Connectors (27 Customer-BYOK Providers) ---
+
+    def list_connectors(self) -> Dict[str, Any]:
+        """Public catalog of supported Third-Party Enterprise Connectors (`GET /v1/connectors`)."""
+        return _http_get_json(f"{self.base_url}/v1/connectors", timeout=self.timeout)
+
+    def get_connectors_health(self) -> Dict[str, Any]:
+        """Public SRE health & circuit-breaker status for connectors (`GET /v1/connectors/health`)."""
+        return _http_get_json(f"{self.base_url}/v1/connectors/health", timeout=self.timeout)
+
+    def describe_connector(self, provider: str) -> Dict[str, Any]:
+        """Public capability & operation contract for one connector provider (`GET /v1/connectors/{provider}`)."""
+        slug = _validate_connector_provider(provider)
+        encoded = urllib.parse.quote(slug, safe="")
+        return _http_get_json(f"{self.base_url}/v1/connectors/{encoded}", timeout=self.timeout)
+
+    def list_connector_connections(
+        self,
+        *,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """List authenticated tenant's encrypted connector connections (`GET /v1/connectors/connections`)."""
+        headers = _sanitize_extra_headers(extra_headers)
+        return self._request(
+            "GET",
+            f"{self.base_url}/v1/connectors/connections",
+            extra_headers=headers or None,
+        )
+
+    def validate_connector(
+        self,
+        provider: str,
+        *,
+        connection_id: Optional[str] = None,
+        params: Optional[Dict[str, Any]] = None,
+        connector_credentials: Optional[Any] = None,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-31: Validate customer-BYOK/OAuth2 credentials (`POST /v1/connectors/{provider}/validate`)."""
+        slug = _validate_connector_provider(provider)
+        body: Dict[str, Any] = {}
+        if connection_id is not None:
+            body["connection_id"] = str(connection_id)
+        if params is not None:
+            if not isinstance(params, dict):
+                raise ValueError("params must be a dict.")
+            _assert_no_embedded_creds(params)
+            body["params"] = params
+        if dry_run:
+            body["dry_run"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+
+        headers = _sanitize_extra_headers(extra_headers)
+        headers["Idempotency-Key"] = (
+            _validate_header_string(idempotency_key, "Idempotency-Key")
+            if idempotency_key
+            else f"dxconn-{secrets.token_hex(12)}"
+        )
+        if not dry_run and connector_credentials is not None:
+            enc = _encode_connector_credentials_header(connector_credentials)
+            if enc:
+                headers["X-Connector-Credentials"] = enc
+        encoded = urllib.parse.quote(slug, safe="")
+        return self._request(
+            "POST",
+            f"{self.base_url}/v1/connectors/{encoded}/validate",
+            body=body,
+            extra_headers=headers,
+        )
+
+    def execute_connector(
+        self,
+        provider: str,
+        action: str,
+        *,
+        connection_id: Optional[str] = None,
+        params: Optional[Dict[str, Any]] = None,
+        connector_credentials: Optional[Any] = None,
+        confirm_action: bool = False,
+        confirm_call: Optional[str] = None,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-31: Execute a customer-BYOK third-party connector action (`POST /v1/connectors/{provider}/execute`)."""
+        slug = _validate_connector_provider(provider)
+        if not isinstance(action, str) or not action.strip() or _has_control_chars(action):
+            raise ValueError("action must be a non-empty string without control characters.")
+        body: Dict[str, Any] = {"action": action.strip()}
+        if connection_id is not None:
+            body["connection_id"] = str(connection_id)
+        if params is not None:
+            if not isinstance(params, dict):
+                raise ValueError("params must be a dict.")
+            _assert_no_embedded_creds(params)
+            body["params"] = params
+        if dry_run:
+            body["dry_run"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+
+        headers = _sanitize_extra_headers(extra_headers)
+        headers["Idempotency-Key"] = (
+            _validate_header_string(idempotency_key, "Idempotency-Key")
+            if idempotency_key
+            else f"dxconn-{secrets.token_hex(12)}"
+        )
+        if not dry_run and connector_credentials is not None:
+            enc = _encode_connector_credentials_header(connector_credentials)
+            if enc:
+                headers["X-Connector-Credentials"] = enc
+        if confirm_action:
+            headers["X-Dexmond-Confirm-Action"] = "true"
+        if confirm_call:
+            headers["X-Dexmond-Confirm-Call"] = _validate_header_string(confirm_call, "X-Dexmond-Confirm-Call")
+        encoded = urllib.parse.quote(slug, safe="")
+        return self._request(
+            "POST",
+            f"{self.base_url}/v1/connectors/{encoded}/execute",
+            body=body,
+            extra_headers=headers,
+        )
+
+    def verify_connector_webhook(
+        self,
+        provider: str,
+        *,
+        headers: Dict[str, str],
+        raw_body: Optional[str] = None,
+        payload: Optional[Any] = None,
+        url: Optional[str] = None,
+        webhook_secret: Optional[str] = None,
+        dry_run: bool = False,
+        sign_receipt: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        """I-32: Timing-safe webhook signature verification (`POST /v1/connectors/{provider}/webhooks/verify`).
+
+        Supplies `webhook_secret` strictly via `X-Webhook-Secret` header (never in URL or body).
+        """
+        slug = _validate_connector_provider(provider)
+        if not isinstance(headers, dict):
+            raise ValueError("headers must be a dict of webhook request headers.")
+        _assert_no_embedded_creds(headers)
+        if raw_body is None and payload is None:
+            raise ValueError("verify_connector_webhook requires raw_body (str) or payload.")
+        if raw_body is not None and not isinstance(raw_body, str):
+            raise ValueError("raw_body must be a string.")
+        if isinstance(payload, dict):
+            _assert_no_embedded_creds(payload)
+            if "now_sec" in payload:
+                raise ValueError("Caller-supplied now_sec is forbidden on I-32 webhook verification.")
+
+        body: Dict[str, Any] = {"headers": headers}
+        if raw_body is not None:
+            body["raw_body"] = raw_body
+        if payload is not None:
+            body["payload"] = payload
+        if isinstance(url, str) and url.strip():
+            body["url"] = url.strip()
+        if dry_run:
+            body["dry_run"] = True
+        if sign_receipt:
+            body["sign_receipt"] = True
+
+        req_headers = _sanitize_extra_headers(extra_headers)
+        req_headers["Idempotency-Key"] = (
+            _validate_header_string(idempotency_key, "Idempotency-Key")
+            if idempotency_key
+            else f"dxwh-{secrets.token_hex(12)}"
+        )
+        if not dry_run:
+            if not isinstance(webhook_secret, str) or not webhook_secret.strip():
+                raise ValueError(
+                    "webhook_secret is required (sent strictly via X-Webhook-Secret header) unless dry_run=True."
+                )
+            req_headers["X-Webhook-Secret"] = _validate_header_string(webhook_secret, "X-Webhook-Secret")
+        encoded = urllib.parse.quote(slug, safe="")
+        return self._request(
+            "POST",
+            f"{self.base_url}/v1/connectors/{encoded}/webhooks/verify",
+            body=body,
+            extra_headers=req_headers,
         )
 
     def execute(
@@ -2391,6 +2791,7 @@ class DexmondUnifiedClient:
             "X-Dexmond-Key": self.api_key,
             "X-API-Key": self.api_key,
         }
+        header_secrets = _collect_header_secrets(headers)
         validated_url = _validate_http_url(url)
         last_err: Optional[Exception] = None
         for attempt in range(self.max_retries + 1):
@@ -2414,15 +2815,15 @@ class DexmondUnifiedClient:
                     else f"Dexmond Unified API HTTP {exc.code}"
                 )
                 raise DexmondAPIError(
-                    str(_scrub_secret_obj(str(msg), self.api_key)),
+                    str(_scrub_secret_obj(str(msg), self.api_key, header_secrets)),
                     status=exc.code,
-                    payload=_scrub_secret_obj(parsed or raw, self.api_key),
+                    payload=_scrub_secret_obj(parsed or raw, self.api_key, header_secrets),
                 ) from exc
             except DexmondAPIError:
                 raise
             except Exception as exc:
                 last_err = exc
                 if attempt >= self.max_retries:
-                    raise DexmondAPIError(str(_scrub_secret_obj(str(exc), self.api_key))) from exc
+                    raise DexmondAPIError(str(_scrub_secret_obj(str(exc), self.api_key, header_secrets))) from exc
                 time.sleep(1.0)
-        raise DexmondAPIError(str(_scrub_secret_obj(str(last_err or "Request failed"), self.api_key)))
+        raise DexmondAPIError(str(_scrub_secret_obj(str(last_err or "Request failed"), self.api_key, header_secrets)))

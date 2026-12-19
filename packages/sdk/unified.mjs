@@ -49,7 +49,7 @@ const PEM_PRIVATE_KEY_RE = /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/;
 const SA_JSON_STR_RE = /"type"\s*:\s*"service_account"/i;
 const SA_PRIVATE_KEY_JSON_RE = /"private_key"\s*:\s*"/i;
 const SA_KEY_FIELD_RE = /^(?:private[_-]?key|private[_-]?key[_-]?id|service[_-]?account(?:[_-]?(?:key|json|credentials?))?|google[_-]?application[_-]?credentials|credentials?[_-]?json|gcp[_-]?credentials)$/i;
-const EMBEDDED_CREDENTIAL_KEY_RE = /^(?:access[_-]?token|vertex[_-]?access[_-]?token|x[_-]?vertex[_-]?access[_-]?token|oauth[_-]?token|bearer[_-]?token|id[_-]?token|refresh[_-]?token|auth[_-]?token|wif[_-]?token|oidc[_-]?token|token|jwt|api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?key|x[_-]?dexmond[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|authorization|credentials)$/i;
+const EMBEDDED_CREDENTIAL_KEY_RE = /^(?:access[_-]?token|vertex[_-]?access[_-]?token|x[_-]?vertex[_-]?access[_-]?token|oauth[_-]?token|bearer[_-]?token|id[_-]?token|refresh[_-]?token|auth[_-]?token|wif[_-]?token|oidc[_-]?token|session[_-]?token|claim[_-]?token|token|jwt|api[_-]?key|x[_-]?api[_-]?key|dexmond[_-]?key|x[_-]?dexmond[_-]?key|google[_-]?api[_-]?key|x[_-]?goog[_-]?api[_-]?key|gemini[_-]?(?:api[_-]?)?key|x[_-]?gemini[_-]?key|openai[_-]?(?:api[_-]?)?key|x[_-]?openai[_-]?key|anthropic[_-]?(?:api[_-]?)?key|x[_-]?anthropic[_-]?key|xai[_-]?(?:api[_-]?)?key|x[_-]?xai[_-]?key|upstream[_-]?api[_-]?key|client[_-]?secret|webhook[_-]?secret|x[_-]?webhook[_-]?secret|origin[_-]?secret|aws[_-]?secret[_-]?access[_-]?key|secret[_-]?access[_-]?key|connector[_-]?credentials|x[_-]?connector[_-]?credentials|authorization|credentials|password|passwd|pat|secret)$/i;
 const FORBIDDEN_QUERY_CREDENTIAL_RE = /^(?:access[_-]?token|key|api[_-]?key|token|auth|secret|x[_-]?vertex[_-]?access[_-]?token|private[_-]?key)$/i;
 const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const EMBEDDED_SECRET_VALUE_RE = /(?:\bya29\.[A-Za-z0-9._-]{8,}|\bAIza[0-9A-Za-z_-]{16,}|\bAQ\.[A-Za-z0-9._-]{8,}|\bdx[mk]_(?:live|test)_[A-Za-z0-9_-]{8,}\b|\bdx_(?:live|test)_[A-Za-z0-9_-]{8,}\b|\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b)/;
@@ -484,6 +484,8 @@ function redactErrorText(text, extraSecrets = []) {
   return out
     .replace(/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
     .replace(/\bX-Vertex-Access-Token\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Vertex-Access-Token=[REDACTED]')
+    .replace(/\bX-Connector-Credentials\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Connector-Credentials=[REDACTED]')
+    .replace(/\bX-Webhook-Secret\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Webhook-Secret=[REDACTED]')
     .replace(/\bX-API-Key\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-API-Key=[REDACTED]')
     .replace(/\bX-Dexmond-Key\s*[:=]\s*[^\s,'";}\]]+/gi, 'X-Dexmond-Key=[REDACTED]')
     .replace(/\bAuthorization\s*[:=]\s*Bearer\s+[^\s,'";}\]]+/gi, 'Authorization: Bearer [REDACTED]')
@@ -519,7 +521,7 @@ function collectHeaderSecrets(headers, apiKey) {
   if (headers && typeof headers === 'object') {
     for (const [k, v] of Object.entries(headers)) {
       if (typeof v !== 'string' || !v.trim()) continue;
-      if (/^(?:authorization|x-api-key|x-dexmond-key|x-vertex-access-token|x-openai-key|x-anthropic-key|x-gemini-key|x-xai-key|x-upstream-api-key|x-provider-key|x-upstream-authorization)$/i.test(k)) {
+      if (/^(?:authorization|x-api-key|x-dexmond-key|x-vertex-access-token|x-openai-key|x-anthropic-key|x-gemini-key|x-xai-key|x-upstream-api-key|x-provider-key|x-upstream-authorization|x-connector-credentials|x-webhook-secret)$/i.test(k)) {
         secrets.push(v.trim());
         if (/^bearer\s+/i.test(v.trim())) {
           secrets.push(v.trim().replace(/^bearer\s+/i, '').trim());
@@ -597,6 +599,115 @@ function validateVertexAccessToken(token) {
 
 export const CLOUDCUT_SCAN_ID_RE = /^cc_tf_[0-9a-f]{16}$/;
 export const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
+export const CONNECTOR_PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function validateConnectorProvider(provider) {
+  if (typeof provider !== 'string') {
+    throw new DexmondError('Connector provider must be a non-empty slug string (e.g. "github", "slack", "stripe").', {
+      status: 400,
+      code: 'INVALID_CONNECTOR_PROVIDER',
+    });
+  }
+  const clean = provider.trim().toLowerCase();
+  if (!CONNECTOR_PROVIDER_RE.test(clean)) {
+    throw new DexmondError(
+      `Invalid connector provider "${provider}": must match ^[a-z0-9][a-z0-9_-]{0,63}$ (path traversal and special characters rejected).`,
+      {
+        status: 400,
+        code: 'INVALID_CONNECTOR_PROVIDER',
+      }
+    );
+  }
+  return clean;
+}
+
+function encodeConnectorCredentialsHeader(creds) {
+  if (creds === undefined || creds === null) return '';
+  if (typeof creds === 'string') {
+    const trimmed = creds.trim();
+    if (!trimmed) return '';
+    return validateHeaderString(trimmed, 'X-Connector-Credentials');
+  }
+  if (isPlainObject(creds)) {
+    if (Object.keys(creds).length === 0) {
+      throw new DexmondError('connectorCredentials object must not be empty.', {
+        status: 400,
+        code: 'INVALID_CONNECTOR_CREDENTIALS',
+      });
+    }
+    const encoded = Buffer.from(JSON.stringify(creds), 'utf8').toString('base64url');
+    return validateHeaderString(encoded, 'X-Connector-Credentials');
+  }
+  throw new DexmondError('connectorCredentials must be a plain object or JSON/base64url string.', {
+    status: 400,
+    code: 'INVALID_CONNECTOR_CREDENTIALS',
+  });
+}
+
+function validateOrbitalLifetimeParams(params) {
+  if (!isPlainObject(params)) {
+    throw new DexmondError('Orbital lifetime params must be a JSON object with line1/line2 or norad_id.', {
+      status: 400,
+      code: 'INVALID_PARAMS',
+    });
+  }
+  const hasLine1 = params.line1 !== undefined;
+  const hasLine2 = params.line2 !== undefined;
+  const hasNorad = params.norad_id !== undefined;
+  if ((hasLine1 || hasLine2) && (typeof params.line1 !== 'string' || typeof params.line2 !== 'string')) {
+    throw new DexmondError('line1 and line2 must both be 69-character TLE strings.', {
+      status: 400,
+      code: 'INVALID_PARAMS',
+    });
+  }
+  const out = {};
+  let tleCatalog = null;
+  if (hasLine1) {
+    const l1 = params.line1.trim();
+    const l2 = params.line2.trim();
+    if (l1.length !== 69 || l2.length !== 69) {
+      throw new DexmondError('TLE lines must be exactly 69 characters.', {
+        status: 400,
+        code: 'TLE_INVALID',
+      });
+    }
+    const digits = l1.slice(2, 7).trim();
+    if (/^\d+$/.test(digits)) tleCatalog = Number(digits);
+    out.line1 = l1;
+    out.line2 = l2;
+  }
+  if (hasNorad) {
+    if (!Number.isInteger(params.norad_id) || params.norad_id < 1 || params.norad_id > 99999) {
+      throw new DexmondError('norad_id must be an integer from 1 to 99999.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    if (hasLine1 && tleCatalog !== null && tleCatalog !== params.norad_id) {
+      throw new DexmondError('norad_id does not match the TLE catalog number.', {
+        status: 400,
+        code: 'NORAD_MISMATCH',
+      });
+    }
+    out.norad_id = params.norad_id;
+  }
+  if (!hasLine1 && !hasNorad) {
+    throw new DexmondError('Provide line1 and line2, or a norad_id.', {
+      status: 400,
+      code: 'INVALID_PARAMS',
+    });
+  }
+  if (params.duration_days !== undefined) {
+    if (typeof params.duration_days !== 'number' || !Number.isFinite(params.duration_days) || params.duration_days < 1 || params.duration_days > 30) {
+      throw new DexmondError('duration_days must be a finite number from 1 to 30.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    out.duration_days = params.duration_days;
+  }
+  return out;
+}
 
 function validateCloudcutScanId(scanId) {
   if (typeof scanId !== 'string' || !CLOUDCUT_SCAN_ID_RE.test(scanId)) {
@@ -1207,6 +1318,21 @@ export class DexmondUnifiedClient {
     this.baseUrl = validateUnifiedBaseUrl(rawBase);
     this.timeoutMs = opts.timeoutMs ?? 30000;
     this.maxRetries = opts.maxRetries ?? 2;
+
+    this.cloudcut = {
+      terraformScan: (params, scanOpts = {}) => this.cloudcutTerraformScan(params, scanOpts),
+      getScan: (scanId, scanOpts = {}) => this.getCloudcutScan(scanId, scanOpts),
+    };
+
+    this.connectors = {
+      list: () => this.listConnectors(),
+      health: () => this.getConnectorsHealth(),
+      describe: (provider) => this.describeConnector(provider),
+      listConnections: (reqOpts = {}) => this.listConnectorConnections(reqOpts),
+      validate: (provider, params = {}, reqOpts = {}) => this.validateConnector(provider, params, reqOpts),
+      execute: (provider, params = {}, reqOpts = {}) => this.executeConnector(provider, params, reqOpts),
+      verifyWebhook: (provider, params = {}, reqOpts = {}) => this.verifyConnectorWebhook(provider, params, reqOpts),
+    };
   }
 
   async health() {
@@ -1469,6 +1595,199 @@ export class DexmondUnifiedClient {
     return this._fetchJson(`${this.baseUrl}/v1/cloudcut/scans/${encodeURIComponent(validId)}`, {
       method: 'GET',
       headers,
+    });
+  }
+
+  /**
+   * I-10: Elysium Orbital Lifetime Estimate (SGP4) via Unified API (`POST /v1/execute`, `service_id: "I-10"`).
+   * Accepts a 69-char two-line element pair (`line1`, `line2`) and/or `norad_id` (1..99999) plus optional `duration_days` (1..30).
+   */
+  async estimateOrbitalLifetime(params, opts = {}) {
+    const cleaned = validateOrbitalLifetimeParams(params);
+    return this.execute('I-10', cleaned, opts);
+  }
+
+  /**
+   * Public discovery catalog of all supported Third-Party Enterprise Connectors (`GET /v1/connectors`).
+   */
+  async listConnectors() {
+    return this._publicGet('/v1/connectors');
+  }
+
+  /**
+   * Public SRE health & circuit-breaker status for Third-Party Connectors (`GET /v1/connectors/health`).
+   */
+  async getConnectorsHealth() {
+    return this._publicGet('/v1/connectors/health');
+  }
+
+  /**
+   * Public capability & operation contract for a single connector provider (`GET /v1/connectors/:provider`).
+   */
+  async describeConnector(provider) {
+    const slug = validateConnectorProvider(provider);
+    return this._publicGet(`/v1/connectors/${encodeURIComponent(slug)}`);
+  }
+
+  /**
+   * List the authenticated tenant's encrypted third-party connector connections (`GET /v1/connectors/connections`).
+   */
+  async listConnectorConnections(opts = {}) {
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    return this._fetchJson(this._resolveUrl('/v1/connectors/connections'), {
+      method: 'GET',
+      headers,
+    });
+  }
+
+  /**
+   * I-31: Validate customer-owned BYOK/OAuth2 credentials for a third-party connector (`POST /v1/connectors/:provider/validate`).
+   * Credentials are sent strictly in the `X-Connector-Credentials` HTTP header (never in URL or body) and omitted on `dryRun`.
+   */
+  async validateConnector(provider, params = {}, opts = {}) {
+    const slug = validateConnectorProvider(provider);
+    if (!isPlainObject(params)) {
+      throw new DexmondError('Connector validate params must be a plain object.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(params);
+    const body = {};
+    if (params.connection_id !== undefined) body.connection_id = String(params.connection_id);
+    if (params.params !== undefined) {
+      if (!isPlainObject(params.params)) {
+        throw new DexmondError('params.params must be a plain object.', { status: 400, code: 'INVALID_PARAMS' });
+      }
+      body.params = params.params;
+    }
+    if (opts.dryRun === true || params.dry_run === true) body.dry_run = true;
+    if (opts.signReceipt === true || params.sign_receipt === true) body.sign_receipt = true;
+
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    headers['Idempotency-Key'] = opts.idempotencyKey
+      ? validateHeaderString(opts.idempotencyKey, 'Idempotency-Key')
+      : ('dxconn-' + crypto.randomBytes(12).toString('hex'));
+    if (!body.dry_run && opts.connectorCredentials !== undefined && opts.connectorCredentials !== null) {
+      const encoded = encodeConnectorCredentialsHeader(opts.connectorCredentials);
+      if (encoded) headers['X-Connector-Credentials'] = encoded;
+    }
+    return this._fetchJson(this._resolveUrl(`/v1/connectors/${encodeURIComponent(slug)}/validate`), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
+
+  /**
+   * I-31: Execute an action on a customer-BYOK third-party enterprise connector (`POST /v1/connectors/:provider/execute`).
+   * Credentials are sent strictly via `X-Connector-Credentials` header (or tenant `connection_id`); destructive actions require `opts.confirmAction: true`.
+   */
+  async executeConnector(provider, params = {}, opts = {}) {
+    const slug = validateConnectorProvider(provider);
+    if (!isPlainObject(params)) {
+      throw new DexmondError('Connector execute params must be a plain object.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(params);
+    const action = typeof params.action === 'string' ? params.action.trim() : '';
+    if (!action || CONTROL_CHAR_RE.test(action)) {
+      throw new DexmondError('Connector execute requires a non-empty string action.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    const body = { action };
+    if (params.connection_id !== undefined) body.connection_id = String(params.connection_id);
+    if (params.params !== undefined) {
+      if (!isPlainObject(params.params)) {
+        throw new DexmondError('params.params must be a plain object.', { status: 400, code: 'INVALID_PARAMS' });
+      }
+      body.params = params.params;
+    }
+    if (opts.dryRun === true || params.dry_run === true) body.dry_run = true;
+    if (opts.signReceipt === true || params.sign_receipt === true) body.sign_receipt = true;
+
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    headers['Idempotency-Key'] = opts.idempotencyKey
+      ? validateHeaderString(opts.idempotencyKey, 'Idempotency-Key')
+      : ('dxconn-' + crypto.randomBytes(12).toString('hex'));
+    if (!body.dry_run && opts.connectorCredentials !== undefined && opts.connectorCredentials !== null) {
+      const encoded = encodeConnectorCredentialsHeader(opts.connectorCredentials);
+      if (encoded) headers['X-Connector-Credentials'] = encoded;
+    }
+    if (opts.confirmAction === true) {
+      headers['X-Dexmond-Confirm-Action'] = 'true';
+    }
+    if (opts.confirmCall) {
+      headers['X-Dexmond-Confirm-Call'] = validateHeaderString(opts.confirmCall, 'X-Dexmond-Confirm-Call');
+    }
+    return this._fetchJson(this._resolveUrl(`/v1/connectors/${encodeURIComponent(slug)}/execute`), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
+
+  /**
+   * I-32: Timing-safe webhook signature & replay-window verification (`POST /v1/connectors/:provider/webhooks/verify`).
+   * Supplies the webhook signing secret strictly via the `X-Webhook-Secret` HTTP header (never in URL or body) and rejects caller-supplied `now_sec`.
+   */
+  async verifyConnectorWebhook(provider, params = {}, opts = {}) {
+    const slug = validateConnectorProvider(provider);
+    if (!isPlainObject(params)) {
+      throw new DexmondError('Connector webhook verify params must be a plain object.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(params);
+    if (Object.prototype.hasOwnProperty.call(params, 'now_sec')) {
+      throw new DexmondError('Caller-supplied now_sec is forbidden on I-32 webhook verification (replay-window protection).', {
+        status: 400,
+        code: 'FORBIDDEN_REPLAY_PARAM',
+      });
+    }
+    if (!isPlainObject(params.headers)) {
+      throw new DexmondError('Connector webhook verify requires a plain headers object.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    const hasRawBody = typeof params.raw_body === 'string';
+    const hasPayload = params.payload !== undefined;
+    if (!hasRawBody && !hasPayload) {
+      throw new DexmondError('Connector webhook verify requires raw_body (string) or payload.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    const body = { headers: params.headers };
+    if (hasRawBody) body.raw_body = params.raw_body;
+    if (hasPayload) body.payload = params.payload;
+    if (typeof params.url === 'string' && params.url.trim()) body.url = params.url.trim();
+    if (opts.dryRun === true || params.dry_run === true) body.dry_run = true;
+    if (opts.signReceipt === true || params.sign_receipt === true) body.sign_receipt = true;
+
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    headers['Idempotency-Key'] = opts.idempotencyKey
+      ? validateHeaderString(opts.idempotencyKey, 'Idempotency-Key')
+      : ('dxwh-' + crypto.randomBytes(12).toString('hex'));
+    if (!body.dry_run) {
+      if (typeof opts.webhookSecret !== 'string' || !opts.webhookSecret.trim()) {
+        throw new DexmondError('webhookSecret option is required (sent strictly via X-Webhook-Secret header) unless dryRun is true.', {
+          status: 400,
+          code: 'MISSING_WEBHOOK_SECRET',
+        });
+      }
+      headers['X-Webhook-Secret'] = validateHeaderString(opts.webhookSecret, 'X-Webhook-Secret');
+    }
+    return this._fetchJson(this._resolveUrl(`/v1/connectors/${encodeURIComponent(slug)}/webhooks/verify`), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
     });
   }
 
