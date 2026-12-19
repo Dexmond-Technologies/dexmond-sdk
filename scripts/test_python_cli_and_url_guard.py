@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit & integration tests for dexmond-py CLI (v3.10.0) and strict URL / SSRF / symlink guards."""
+"""Unit & integration tests for dexmond-py CLI (v3.11.0) and strict URL / SSRF / symlink guards."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from dexmond.unified import DexmondUnifiedClient, _http_get_json  # noqa: E402
 
 
 def test_url_validator_unit() -> None:
-    assert SDK_VERSION == "3.10.0", f"Expected SDK_VERSION 3.10.0, got {SDK_VERSION!r}"
+    assert SDK_VERSION == "3.11.0", f"Expected SDK_VERSION 3.11.0, got {SDK_VERSION!r}"
 
     # Allowed URLs: https:// (any public valid host) and http:// strictly for loopback
     for allowed in (
@@ -197,7 +197,7 @@ def test_init_mcp_cli() -> None:
                     assert server.get("type") == "http"
             else:
                 assert server["command"] == "npx"
-                assert server["args"] == ["-y", "@dexmond/mcp-server@2.8.0"]
+                assert server["args"] == ["-y", "@dexmond/mcp-server@2.9.0"]
                 assert server["env"]["DEXMOND_API_KEY"] == "${DEXMOND_API_KEY}"
                 if client == "vscode":
                     assert server.get("type") == "stdio"
@@ -261,7 +261,7 @@ def test_init_mcp_cli() -> None:
         assert wr_vscode.returncode == 0, f"init-mcp --write vscode failed: {wr_vscode.stderr}"
         on_disk_vscode = json.loads((ws_dir / ".vscode" / "mcp.json").read_text(encoding="utf-8"))
         assert "docs" in on_disk_vscode["servers"]
-        assert on_disk_vscode["servers"]["dexmond"]["args"] == ["-y", "@dexmond/mcp-server@2.8.0"]
+        assert on_disk_vscode["servers"]["dexmond"]["args"] == ["-y", "@dexmond/mcp-server@2.9.0"]
         audit_batch.append((".vscode/mcp.json", on_disk_vscode))
 
         # 3. Fresh create for claude (`.mcp.json`)
@@ -545,7 +545,7 @@ def test_cli_integration() -> None:
         assert state["observed_discovery_auth"] is False, "models must send zero auth headers"
         all_doc = json.loads(all_models.stdout)
         assert all_doc["ok"] is True
-        assert all_doc["cli_version"] == "3.10.0"
+        assert all_doc["cli_version"] == "3.11.0"
         assert all_doc["provider_filter"] == "all"
         assert all_doc["providers"]["openai"]["count"] == 3
         assert all_doc["providers"]["anthropic"]["count"] == 2
@@ -596,7 +596,7 @@ def test_cli_integration() -> None:
         p_doc = json.loads(probe_json.stdout)
         assert p_doc["ok"] is True
         assert p_doc["status"] == "healthy"
-        assert p_doc["cli_version"] == "3.10.0"
+        assert p_doc["cli_version"] == "3.11.0"
         assert p_doc["providers"] == {"openai": True, "anthropic": True, "gemini": False}
         assert p_doc["service_count"] == 43
         assert p_doc["module_count"] == 15
@@ -646,6 +646,6 @@ if __name__ == "__main__":
     test_init_mcp_cli()
     test_cli_integration()
     print(
-        "PYTHON CLI & URL-GUARD TESTS PASS: v3.10.0 init-mcp (8/8 Grade-A mcp-audit + merge + symlink guard), "
+        "PYTHON CLI & URL-GUARD TESTS PASS: v3.11.0 init-mcp (8/8 Grade-A mcp-audit + merge + symlink guard), "
         "models, probe, doctor SSRF & URL scheme/SSRF guards verified"
     )

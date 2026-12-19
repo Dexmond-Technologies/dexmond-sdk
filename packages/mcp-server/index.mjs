@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond Technologies MCP Server v2.8.0 (Zero-Dependency stdio JSON-RPC 2.0)
+ * Official Dexmond Technologies MCP Server v2.9.0 (Zero-Dependency stdio JSON-RPC 2.0)
  * Exposes the Full Dexmond Commercial & Unified API v1.4 Suite (all 47 live api.dexmond.com/mcp tools
  * incl. Elysium Orbital Lifetime I-10 & Third-Party Connectors I-31/I-32 + CloudCut v2 + 4 Google Cloud M4 read-only tools + Legacy Aliases & Local Loopback Edge Bridges: 79 annotated tools, 4 prompts, 3 resources; MCP 2025-06-18 / 2025-03-26 / 2024-11-05)
  * to Claude, Cursor, Antigravity & AI Agents.
@@ -3932,7 +3932,7 @@ async function invokeDexmond(tool, args) {
   };
 }
 
-const SERVER_VERSION = '2.8.0';
+const SERVER_VERSION = '2.9.0';
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 const MUTATING_TOOLS = new Set([

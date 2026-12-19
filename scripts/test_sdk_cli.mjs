@@ -218,7 +218,7 @@ try {
   for (const helpArgs of [['--help'], ['-h'], ['help'], []]) {
     const r = await runCli(helpArgs, { DEXMOND_CONFIG_PATH: tmpCfgPath });
     assert.equal(r.status, 0, `Expected exit 0 for ${JSON.stringify(helpArgs)}, stderr=${r.stderr}`);
-    assert.ok(r.stdout.includes('Dexmond CLI v3.10.0'), 'Help output missing v3.10.0 title');
+    assert.ok(r.stdout.includes('Dexmond CLI v3.11.0'), 'Help output missing v3.11.0 title');
     assert.ok(r.stdout.includes('dexmond init-mcp'), 'Help output missing init-mcp command');
     assert.ok(r.stdout.includes('dexmond models'), 'Help output missing models command');
     assert.ok(r.stdout.includes('dexmond probe'), 'Help output missing probe command');
@@ -347,7 +347,7 @@ try {
           assert.equal(server.headers?.Authorization, 'Bearer ${DEXMOND_API_KEY}');
         } else {
           assert.equal(server.command, 'npx');
-          assert.deepEqual(server.args, ['-y', '@dexmond/mcp-server@2.8.0']);
+          assert.deepEqual(server.args, ['-y', '@dexmond/mcp-server@2.9.0']);
           assert.equal(server.env?.DEXMOND_API_KEY, '${DEXMOND_API_KEY}');
         }
 
@@ -416,7 +416,7 @@ try {
     assert.equal(wrVscode.status, 0, `init-mcp --write vscode failed: ${wrVscode.stderr}`);
     const onDiskVscode = JSON.parse(fs.readFileSync(path.join(wsDir, '.vscode', 'mcp.json'), 'utf8'));
     assert.ok(onDiskVscode.servers.docs, 'Existing vscode server was clobbered');
-    assert.deepEqual(onDiskVscode.servers.dexmond?.args, ['-y', '@dexmond/mcp-server@2.8.0']);
+    assert.deepEqual(onDiskVscode.servers.dexmond?.args, ['-y', '@dexmond/mcp-server@2.9.0']);
     assert.equal(auditMcpConfig(onDiskVscode, '.vscode/mcp.json').findings.length, 0);
 
     // 8c. Fresh create for claude (`.mcp.json`)
@@ -536,7 +536,7 @@ try {
     const pDoc = JSON.parse(probeJsonRun.stdout);
     assert.equal(pDoc.ok, true);
     assert.equal(pDoc.status, 'healthy');
-    assert.equal(pDoc.cli_version, '3.10.0');
+    assert.equal(pDoc.cli_version, '3.11.0');
     assert.deepEqual(pDoc.providers, { openai: true, anthropic: true, gemini: false });
     assert.equal(pDoc.service_count, 43);
     assert.equal(pDoc.module_count, 15);
@@ -579,7 +579,7 @@ try {
     }
   }
 
-  console.log('SDK CLI INTEGRATION TESTS PASS: v3.10.0 help, init-mcp (8/8 Grade-A mcp-audit + merge + symlink guard), models, probe, doctor SSRF & loopback API verified');
+  console.log('SDK CLI INTEGRATION TESTS PASS: v3.11.0 help, init-mcp (8/8 Grade-A mcp-audit + merge + symlink guard), models, probe, doctor SSRF & loopback API verified');
 } finally {
   mockServer.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });

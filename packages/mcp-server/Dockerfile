@@ -5,7 +5,7 @@ LABEL org.opencontainers.image.title="Dexmond MCP Server" \
       org.opencontainers.image.url="https://dexmond.com/integrations.html" \
       org.opencontainers.image.source="https://github.com/Dexmond-Technologies/dexmond-sdk" \
       org.opencontainers.image.vendor="Dexmond Technologies Ltd" \
-      org.opencontainers.image.version="2.8.0" \
+      org.opencontainers.image.version="2.9.0" \
       org.opencontainers.image.licenses="MIT" \
       io.modelcontextprotocol.server.name="com.dexmond/dexmond-mcp"
 

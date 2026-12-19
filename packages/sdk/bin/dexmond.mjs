@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Official Dexmond CLI v3.10.0 — Zero-Dependency Wrangler-Grade Terminal Interface
+ * Official Dexmond CLI v3.11.0 — Zero-Dependency Wrangler-Grade Terminal Interface
  * Access Dexmond Commercial API, Unified API v1.4, Module Discovery, MCP Init, Model Catalog & Live Probes.
  *
  * Config priority: DEXMOND_API_KEY env -> ~/.dexmond/config.json (chmod 0600, created via `dexmond init`)
@@ -13,10 +13,10 @@ import { fileURLToPath } from 'node:url';
 import { DexmondClient } from '../index.mjs';
 import { DexmondUnifiedClient, isLoopbackUrl, validateSafeBaseUrl } from '../unified.mjs';
 
-const CLI_VERSION = '3.10.0';
+const CLI_VERSION = '3.11.0';
 const CONTROL_CHAR_RE = /[\r\n\x00-\x1f\x7f]/;
 const HOSTED_MCP_URL = 'https://api.dexmond.com/mcp';
-const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.8.0';
+const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.9.0';
 const DEFAULT_UNIFIED_URL = 'https://api.dexmond.com';
 
 const MCP_CLIENT_TARGETS = Object.freeze({
