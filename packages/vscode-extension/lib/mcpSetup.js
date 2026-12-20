@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const HOSTED_MCP_URL = 'https://api.dexmond.com/mcp';
-const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.8.0';
+const PINNED_MCP_SERVER_SPEC = '@dexmond/mcp-server@2.9.0';
 const LOCKFILE_SCHEMA = 'dexmond-mcp-lock/v1';
 const MAX_WALK_DEPTH = 64;
 

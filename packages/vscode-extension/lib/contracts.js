@@ -1,6 +1,6 @@
 'use strict';
 
-const CONTRACT_VERSION = '1.3.0';
+const CONTRACT_VERSION = '1.3.1';
 const DEFAULT_API_BASE = 'https://dexmond.com';
 
 const SUPPORTED_EXT = new Set([
