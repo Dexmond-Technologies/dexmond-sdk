@@ -2,7 +2,7 @@
   "name": "dexmond-security",
   "displayName": "Dexmond Security Gate (RLSGuard, DLP, CWE, MCP & CloudCut)",
   "description": "Zero-dependency VS Code, Cursor & Windsurf security gate: 1-click Supabase/PostgreSQL RLS & CloudCut Quick Fixes, Grade-A MCP setup & mcp-lock.json rug-pull verifier, live dexmond-mcp-audit v1.2.0 diagnostics, 62-detector DLP, 17-CWE review, and SARIF 2.1.0 export.",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "publisher": "dexmond-technologies",
   "icon": "icon.png",
   "galleryBanner": {

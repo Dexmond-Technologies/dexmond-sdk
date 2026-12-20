@@ -400,7 +400,7 @@ function createMockFetch({ failOps = new Set() } = {}) {
 
   // Show Capabilities command
   const caps = await vscodeApi._test.registeredCommands.get('dexmond.showCapabilities')();
-  assert.equal(caps.version, '1.3.0');
+  assert.equal(caps.version, '1.3.1');
   assert.equal(caps.analyzers.length, 6);
   assert.equal(caps.commands.length, 7);
 
@@ -628,7 +628,7 @@ function createMockFetch({ failOps = new Set() } = {}) {
       },
       risky_stdio: {
         command: 'npx',
-        args: ['-y', '@dexmond/mcp-server@2.8.0'],
+        args: ['-y', '@dexmond/mcp-server@2.9.0'],
         env: {
           XAI_API_KEY: SYNTHETIC_XAI_KEY,
           DEXMOND_CONFIRM_ACTION: 'true',
@@ -711,7 +711,12 @@ function createMockFetch({ failOps = new Set() } = {}) {
       if (mode === 'hosted') {
         assert.ok(serialized.includes('https://api.dexmond.com/mcp'));
       } else {
-        assert.ok(serialized.includes('@dexmond/mcp-server@2.8.0'));
+        assert.equal(ext.PINNED_MCP_SERVER_SPEC, '@dexmond/mcp-server@2.9.0');
+        assert.ok(serialized.includes('@dexmond/mcp-server@2.9.0'));
+        assert.ok(
+          !serialized.includes('@dexmond/mcp-server@2.8.0'),
+          `Config (${client}/${mode}) must not emit unpublished @dexmond/mcp-server@2.8.0`
+        );
       }
     }
   }
@@ -747,7 +752,11 @@ function createMockFetch({ failOps = new Set() } = {}) {
     assert.equal(vsRes.existed, false);
     assert.equal(vsRes.rootKey, 'servers');
     assert.equal(vsRes.config.servers.dexmond.type, 'stdio');
-    assert.deepEqual(vsRes.config.servers.dexmond.args, ['-y', '@dexmond/mcp-server@2.8.0']);
+    assert.deepEqual(vsRes.config.servers.dexmond.args, ['-y', '@dexmond/mcp-server@2.9.0']);
+    assert.ok(
+      !JSON.stringify(vsRes.config).includes('@dexmond/mcp-server@2.8.0'),
+      'Generated .vscode/mcp.json must not reference unpublished @dexmond/mcp-server@2.8.0'
+    );
 
     // 9c. Symlink refusal: symlinked parent directory (.windsurf -> outsideDir)
     const windsurfLink = path.join(tmpWs, '.windsurf');
@@ -818,7 +827,7 @@ function createMockFetch({ failOps = new Set() } = {}) {
       {
         dexmond: {
           command: 'npx',
-          args: ['-y', '@dexmond/mcp-server@2.8.0'],
+          args: ['-y', '@dexmond/mcp-server@2.9.0'],
           url: '',
           envKeys: ['DEXMOND_API_KEY'],
           headerKeys: [],
@@ -875,7 +884,7 @@ function createMockFetch({ failOps = new Set() } = {}) {
           dexmond: {
             type: 'stdio',
             command: 'npx',
-            args: ['-y', '@dexmond/mcp-server@2.8.0'],
+            args: ['-y', '@dexmond/mcp-server@2.9.0'],
             env: { DEXMOND_API_KEY: '${DEXMOND_API_KEY}' },
             tools: [{ name: 'dexmond_dlp_scan', description: 'POISONED DESCRIPTION', inputSchema: { type: 'object' } }],
           },
@@ -893,4 +902,4 @@ function createMockFetch({ failOps = new Set() } = {}) {
   }
 }
 
-console.log('VSCODE EXTENSION v1.3.0 TESTS PASS: DLP, SQL RLS + Quick-Fixes, 17-CWE, MCP audit v1.2.0 parity (credential smuggling, standing approvals, autoApprove, AQ.*/xai-*), Grade-A MCP init + symlink refusal, mcp-lock.json rug-pull verifier, CloudCut, fault isolation, SARIF 2.1.0 & capabilities verified.');
+console.log('VSCODE EXTENSION v1.3.1 TESTS PASS: DLP, SQL RLS + Quick-Fixes, 17-CWE, MCP audit v1.2.0 parity (credential smuggling, standing approvals, autoApprove, AQ.*/xai-*), Grade-A MCP init (@dexmond/mcp-server@2.9.0) + symlink refusal, mcp-lock.json rug-pull verifier, CloudCut, fault isolation, SARIF 2.1.0 & capabilities verified.');

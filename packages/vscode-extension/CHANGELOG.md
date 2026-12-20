@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.3.1 — 2026-12-20
+- **Fixed Local Stdio MCP Pin (`dexmond.initMcpConfig`):** Updated `PINNED_MCP_SERVER_SPEC` in `lib/mcpSetup.js` from the unpublished `@dexmond/mcp-server@2.8.0` pin to the live npm release `@dexmond/mcp-server@2.9.0` (npm jumped `2.7.1` -> `2.9.0`), restoring out-of-the-box local stdio setup in VS Code, Cursor, Claude Code, and Windsurf.
+
 ## 1.3.0 — 2026-12-15
 - **Inline `dexmond-mcp-audit` v1.2.0 Diagnostics Parity (`mcp.local_audit`):** Added zero-dependency local deterministic MCP config & tool schema diagnostics directly inside VS Code / Cursor / Windsurf:
   - `MCP_CREDENTIAL_ARG_SMUGGLING` (`CWE-522`, High) walking `properties`, `patternProperties`, `items`, `prefixItems`, `anyOf`/`oneOf`/`allOf`, `$defs`/`definitions`, and `additionalProperties` with benign identifier allowlist (`max_tokens`, `token_count`, `idempotency_key`, `cache_key`, `public_key`, `key_id`, `secret_ref`, `passphrase`).
