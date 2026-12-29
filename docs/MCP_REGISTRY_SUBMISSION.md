@@ -13,7 +13,7 @@
 | **Official MCP Registry** | `com.dexmond/dexmond-mcp` **`v2.7.3`** (`isLatest: true`, schema `2025-12-11`) | **Published & Active** — Lists BOTH npm (`@dexmond/mcp-server@2.7.1`) AND GHCR OCI (`ghcr.io/dexmond-technologies/dexmond-mcp-server:2.7.1`); verified via `https://dexmond.com/.well-known/mcp-registry-auth` (`HTTP 200`) |
 | **TensorBlock Hosted MCP Index** | `github-dexmond-technologies-dexmond-sdk-e0777e5c` | **Published & Live (`HTTP 200`)** — https://www.tensorblock.co/mcp/servers/github-dexmond-technologies-dexmond-sdk-e0777e5c |
 | **Glama MCP Connectors** | `com.dexmond/dexmond-mcp` | **Published & Live (`HTTP 200`)** — https://glama.ai/mcp/connectors/com.dexmond/dexmond-mcp (auto-synced from Official MCP Registry) |
-| **Remote Streamable HTTP** | `https://api.dexmond.com/v1/mcp` | **Currently Unavailable (`HTTP 404`)** — Unified API v1.4 gateway offline pending `dexsrv` rebuild; NOT submitted to remote-only directories until restored (`HTTP 200`) |
+| **Remote Streamable HTTP** | `https://api.dexmond.com/v1/mcp` | **Unified API v1.4 Gateway** — See live status at `https://api.dexmond.com/v1/health` (local `stdio` npm/GHCR recommended for core tools) |
 | **Companion CI Gate** | `Dexmond-Technologies/dexmond-gate-action@v1` (`v1.2.1`) | **Published** — Live on GitHub Marketplace (`HTTP 200`) |
 
 ---
@@ -52,7 +52,7 @@
 | **Awesome Claude Code (`hesreallyhim`, 59k★)** | https://github.com/hesreallyhim/awesome-claude-code | Not submitted | **Unavailable (CLI forbidden + signup gate)** | Free | — | — | `CONTRIBUTING.md` forbids `gh` CLI submissions and restricts tools requiring signup/payment |
 | **Awesome MCP Security (`Puliczek`)** | https://github.com/Puliczek/awesome-mcp-security | Submitted previously (PR #530) | **Rejected** | Free | `2026-12-07` | https://github.com/Puliczek/awesome-mcp-security/pull/530 | Do NOT re-submit until `dexmond-sdk` reaches `>=50` stars and `>=3` months age |
 | **Official Reference Servers (`modelcontextprotocol/servers`)** | https://github.com/modelcontextprotocol/servers | Not submitted | **Unavailable (Reference servers only)** | Free | — | — | Third-party PRs not accepted; canonical channel is Official MCP Registry (`com.dexmond/dexmond-mcp` v2.7.3, Published) |
-| **punkpeye Awesome Remote MCP Servers** | https://github.com/punkpeye/awesome-remote-mcp-servers | Not submitted | **Unavailable (Remote 404)** | Free | — | — | Submit only after `https://api.dexmond.com/v1/mcp` returns `HTTP 200` post-`dexsrv` rebuild |
+| **punkpeye Awesome Remote MCP Servers** | https://github.com/punkpeye/awesome-remote-mcp-servers | Not submitted | **Deferred** | Free | — | — | Submit after remote Streamable HTTP endpoint is verified `HTTP 200` |
 | **appcypher/awesome-mcp-servers & michaellatman/mcp-get** | https://github.com/appcypher/awesome-mcp-servers | Not submitted | **Unavailable (Archived)** | Free | — | — | Both repositories archived in 2026; skipped |
 
 ---
