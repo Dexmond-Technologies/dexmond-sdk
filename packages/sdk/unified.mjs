@@ -600,6 +600,163 @@ function validateVertexAccessToken(token) {
 export const CLOUDCUT_SCAN_ID_RE = /^cc_tf_[0-9a-f]{16}$/;
 export const CLOUDCUT_VALID_SEVERITIES = new Set(['low', 'medium', 'high', 'critical']);
 export const CONNECTOR_PROVIDER_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const DNSSEC_DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$/;
+export const DNSSEC_COHORT_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const DNSSEC_RRTYPE_RE = /^[A-Z0-9]{1,16}$/i;
+const DNSSEC_BADGE_FORMATS = new Set(['svg', 'shields', 'json']);
+const DNSSEC_MAX_PORTFOLIO_DOMAINS = 25;
+const DNSSEC_SVG_MAX_BYTES = 128 * 1024;
+const DNSSEC_EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+export function validateDnssecDomain(domain) {
+  if (typeof domain !== 'string' || !domain) {
+    throw new DexmondError('DNSSEC domain must be a non-empty string.', {
+      status: 400,
+      code: 'INVALID_DOMAIN',
+    });
+  }
+  if (CONTROL_CHAR_RE.test(domain) || /\s/.test(domain)) {
+    throw new DexmondError('Invalid DNSSEC domain: whitespace or control characters rejected.', {
+      status: 400,
+      code: 'INVALID_DOMAIN',
+    });
+  }
+  if (
+    domain.includes('://')
+    || domain.includes('/')
+    || domain.includes('\\')
+    || domain.includes('?')
+    || domain.includes('#')
+    || domain.includes('@')
+    || domain.includes(':')
+    || domain.includes('%')
+    || domain.includes('..')
+    || domain.startsWith('.')
+    || /%2e|%2f|%5c/i.test(domain)
+  ) {
+    throw new DexmondError('Invalid DNSSEC domain: schemes, paths, traversal, encodings, or IP literals rejected.', {
+      status: 400,
+      code: 'INVALID_DOMAIN',
+    });
+  }
+  const lowered = domain.toLowerCase();
+  const normalized = lowered.endsWith('.') ? lowered.slice(0, -1) : lowered;
+  if (
+    !normalized
+    || normalized === 'localhost'
+    || normalized.endsWith('.localhost')
+    || normalized === 'metadata.google.internal'
+    || normalized === 'metadata.goog'
+    || normalized.endsWith('.metadata.goog')
+    || !DNSSEC_DOMAIN_RE.test(normalized)
+  ) {
+    throw new DexmondError(
+      `Invalid DNSSEC domain "${redactErrorText(domain)}": expected a valid FQDN (IP literals, schemes, paths, and metadata hosts rejected).`,
+      {
+        status: 400,
+        code: 'INVALID_DOMAIN',
+      }
+    );
+  }
+  return normalized;
+}
+
+export function validateDnssecCohort(cohortId) {
+  if (typeof cohortId !== 'string' || !cohortId) {
+    throw new DexmondError('DNSSEC cohort must be a non-empty string.', {
+      status: 400,
+      code: 'INVALID_COHORT',
+    });
+  }
+  if (CONTROL_CHAR_RE.test(cohortId) || /\s/.test(cohortId)) {
+    throw new DexmondError('Invalid DNSSEC cohort: whitespace or control characters rejected.', {
+      status: 400,
+      code: 'INVALID_COHORT',
+    });
+  }
+  const normalized = cohortId.toLowerCase();
+  if (normalized.includes('..') || !DNSSEC_COHORT_RE.test(normalized)) {
+    throw new DexmondError(
+      'Invalid DNSSEC cohort: must match ^[a-z0-9][a-z0-9._-]{0,63}$ without "..".',
+      {
+        status: 400,
+        code: 'INVALID_COHORT',
+      }
+    );
+  }
+  return normalized;
+}
+
+function validateDnssecRrtype(rrtype) {
+  if (typeof rrtype !== 'string' || !rrtype || CONTROL_CHAR_RE.test(rrtype) || /\s/.test(rrtype)) {
+    throw new DexmondError('Invalid DNS rrtype: expected 1-16 alphanumeric characters (e.g. DS, DNSKEY, A, TXT).', {
+      status: 400,
+      code: 'INVALID_RRTYPE',
+    });
+  }
+  if (!DNSSEC_RRTYPE_RE.test(rrtype)) {
+    throw new DexmondError('Invalid DNS rrtype: expected 1-16 alphanumeric characters (e.g. DS, DNSKEY, A, TXT).', {
+      status: 400,
+      code: 'INVALID_RRTYPE',
+    });
+  }
+  return rrtype.toUpperCase();
+}
+
+function validateDnssecAlertEmail(email) {
+  if (
+    typeof email !== 'string'
+    || !email
+    || email.length > 254
+    || CONTROL_CHAR_RE.test(email)
+    || /\s/.test(email)
+    || !DNSSEC_EMAIL_RE.test(email)
+  ) {
+    throw new DexmondError('Invalid alert_email for DNSSEC monitor.', {
+      status: 400,
+      code: 'INVALID_ALERT_EMAIL',
+    });
+  }
+  return email;
+}
+
+function validateDnssecWebhookUrl(rawUrl) {
+  if (typeof rawUrl !== 'string' || !rawUrl || CONTROL_CHAR_RE.test(rawUrl) || /\s/.test(rawUrl)) {
+    throw new DexmondError('Invalid webhook_url for DNSSEC monitor: must be an https:// URL.', {
+      status: 400,
+      code: 'INVALID_WEBHOOK_URL',
+    });
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new DexmondError('Invalid webhook_url for DNSSEC monitor: malformed URL.', {
+      status: 400,
+      code: 'INVALID_WEBHOOK_URL',
+    });
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new DexmondError('Invalid webhook_url for DNSSEC monitor: only https:// is permitted.', {
+      status: 400,
+      code: 'INVALID_WEBHOOK_URL',
+    });
+  }
+  if (parsed.username || parsed.password) {
+    throw new DexmondError('Invalid webhook_url for DNSSEC monitor: embedded URL credentials are forbidden.', {
+      status: 400,
+      code: 'INVALID_WEBHOOK_URL',
+    });
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (!host || isLoopbackHost(host) || isBlockedSsrfHost(host)) {
+    throw new DexmondError('SSRF_BLOCKED: Refusing private, loopback, link-local, or metadata webhook_url host.', {
+      status: 400,
+      code: 'SSRF_BLOCKED',
+    });
+  }
+  return rawUrl;
+}
 
 function validateConnectorProvider(provider) {
   if (typeof provider !== 'string') {
@@ -1125,6 +1282,61 @@ function validateOpenAiDataPath(resourcePath) {
   return { pathPart, queryPart };
 }
 
+async function readBoundedTextResponse(res, maxBytes) {
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new DexmondError(`RESPONSE_TOO_LARGE: Upstream response exceeded ${maxBytes} bytes.`, {
+        status: 502,
+        code: 'RESPONSE_TOO_LARGE',
+      });
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw new DexmondError(`RESPONSE_TOO_LARGE: Upstream response exceeded ${maxBytes} bytes.`, {
+          status: 502,
+          code: 'RESPONSE_TOO_LARGE',
+        });
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+async function fetchTextWithTimeout(url, init = {}, timeoutMs = 30000, maxBytes = DNSSEC_SVG_MAX_BYTES) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
+    const text = await readBoundedTextResponse(res, maxBytes);
+    return { res, text };
+  } catch (err) {
+    if (err instanceof DexmondError) throw err;
+    if (String(err?.cause?.message || err?.message || '').toLowerCase().includes('redirect')) {
+      throw new DexmondError('REDIRECT_BLOCKED: HTTP redirects are forbidden to prevent SSRF and credential leakage.', {
+        status: 0,
+        code: 'REDIRECT_BLOCKED',
+      });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -1251,7 +1463,9 @@ export async function fetchTools(opts = {}) {
       code: 'INVALID_TOOL_FORMAT',
     });
   }
-  const envBase = typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '';
+  const envBase = typeof process !== 'undefined'
+    ? (process.env.DEXMOND_UNIFIED_API_BASE || process.env.DEXMOND_UNIFIED_API_URL)
+    : '';
   const rawBase = String(opts.baseUrl || envBase || DEFAULT_UNIFIED_BASE_URL).replace(/\/+$/, '');
   const endpoint = rawBase.endsWith('/v1/tools') ? rawBase : `${rawBase}/v1/tools`;
   const suffix = buildQuery({
@@ -1280,7 +1494,9 @@ export async function fetchTools(opts = {}) {
  * Fetch public unit economics & per-plan credit pricing (`GET /v1/billing/economics`).
  */
 export async function getBillingEconomics(opts = {}) {
-  const envBase = typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '';
+  const envBase = typeof process !== 'undefined'
+    ? (process.env.DEXMOND_UNIFIED_API_BASE || process.env.DEXMOND_UNIFIED_API_URL)
+    : '';
   const rawBase = String(opts.baseUrl || envBase || DEFAULT_UNIFIED_BASE_URL).replace(/\/+$/, '');
   const endpoint = rawBase.endsWith('/v1/billing/economics') ? rawBase : `${rawBase}/v1/billing/economics`;
   const timeoutMs = opts.timeoutMs ?? 30000;
@@ -1312,7 +1528,9 @@ export class DexmondUnifiedClient {
     this.apiKey = opts.apiKey ?? (typeof process !== 'undefined' ? process.env.DEXMOND_API_KEY || '' : '');
     const rawBase = (
       opts.baseUrl
-      || (typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '')
+      || (typeof process !== 'undefined'
+        ? (process.env.DEXMOND_UNIFIED_API_BASE || process.env.DEXMOND_UNIFIED_API_URL)
+        : '')
       || DEFAULT_UNIFIED_BASE_URL
     );
     this.baseUrl = validateUnifiedBaseUrl(rawBase);
@@ -1333,6 +1551,182 @@ export class DexmondUnifiedClient {
       execute: (provider, params = {}, reqOpts = {}) => this.executeConnector(provider, params, reqOpts),
       verifyWebhook: (provider, params = {}, reqOpts = {}) => this.verifyConnectorWebhook(provider, params, reqOpts),
     };
+
+    this.dnssec = {
+      check: (domain, reqOpts = {}) => this._dnssecCheck(domain, reqOpts),
+      portfolio: (domains, reqOpts = {}) => this._dnssecPortfolio(domains, reqOpts),
+      benchmark: (cohortId) => this._dnssecBenchmark(cohortId),
+      badge: (domain, reqOpts = {}) => this._dnssecBadge(domain, reqOpts),
+      listMonitors: (reqOpts = {}) => this._dnssecListMonitors(reqOpts),
+      addMonitor: (domain, reqOpts = {}) => this._dnssecAddMonitor(domain, reqOpts),
+      removeMonitor: (domain, reqOpts = {}) => this._dnssecRemoveMonitor(domain, reqOpts),
+      submitDispute: (payload, reqOpts = {}) => this._dnssecSubmitDispute(payload, reqOpts),
+    };
+  }
+
+  async _dnssecCheck(domain, opts = {}) {
+    const cleanDomain = validateDnssecDomain(domain);
+    const hasRrtype = opts.rrtype !== undefined && opts.rrtype !== null && opts.rrtype !== '';
+    const rrtype = hasRrtype ? validateDnssecRrtype(opts.rrtype) : undefined;
+    const forcePost = opts.method === 'POST'
+      || Boolean(rrtype)
+      || opts.signReceipt === true
+      || opts.dryRun === true;
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    if (forcePost || opts.authenticated === true) {
+      if (forcePost) {
+        const body = { domain: cleanDomain };
+        if (rrtype) body.rrtype = rrtype;
+        if (opts.signReceipt === true) body.sign_receipt = true;
+        if (opts.dryRun === true) body.dry_run = true;
+        if (this.apiKey || opts.authenticated === true) {
+          return this._fetchJson(this._resolveUrl('/v1/dnssec/check'), {
+            method: 'POST',
+            headers,
+            body: JSON.stringify(body),
+          });
+        }
+        return this._publicPostJson('/v1/dnssec/check', body, { headers });
+      }
+      return this._fetchJson(this._resolveUrl(`/v1/dnssec/check?domain=${encodeURIComponent(cleanDomain)}`), {
+        method: 'GET',
+        headers,
+      });
+    }
+    const path = `/v1/dnssec/check?domain=${encodeURIComponent(cleanDomain)}`;
+    if (this.apiKey) {
+      return this._fetchJson(this._resolveUrl(path), { method: 'GET', headers });
+    }
+    return this._publicGet(path);
+  }
+
+  async _dnssecPortfolio(domains, opts = {}) {
+    if (!Array.isArray(domains) || domains.length === 0 || domains.length > DNSSEC_MAX_PORTFOLIO_DOMAINS) {
+      throw new DexmondError(
+        `DNSSEC portfolio requires between 1 and ${DNSSEC_MAX_PORTFOLIO_DOMAINS} domains.`,
+        { status: 400, code: 'INVALID_PORTFOLIO_DOMAINS' }
+      );
+    }
+    const cleanedDomains = domains.map((d) => validateDnssecDomain(d));
+    const body = { domains: cleanedDomains };
+    if (opts.signReceipt === true) body.sign_receipt = true;
+    if (opts.dryRun === true) body.dry_run = true;
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return this._fetchJson(this._resolveUrl('/v1/dnssec/portfolio'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
+
+  async _dnssecBenchmark(cohortId) {
+    let path = '/v1/dnssec/benchmark';
+    if (cohortId !== undefined && cohortId !== null && cohortId !== '') {
+      const cohort = validateDnssecCohort(cohortId);
+      path = `/v1/dnssec/benchmark?cohort=${encodeURIComponent(cohort)}`;
+    }
+    return this._publicGet(path);
+  }
+
+  async _dnssecBadge(domain, opts = {}) {
+    const cleanDomain = validateDnssecDomain(domain);
+    const fmt = String(opts.format ?? 'json').trim().toLowerCase();
+    if (!DNSSEC_BADGE_FORMATS.has(fmt)) {
+      throw new DexmondError(
+        `Invalid DNSSEC badge format "${redactErrorText(opts.format)}". Allowed: svg, shields, json.`,
+        { status: 400, code: 'INVALID_BADGE_FORMAT' }
+      );
+    }
+    const params = { domain: cleanDomain, format: fmt };
+    const showDomainRaw = opts.showDomain !== undefined ? opts.showDomain : opts.show_domain;
+    if (showDomainRaw !== undefined && showDomainRaw !== null) {
+      if (showDomainRaw === true || showDomainRaw === 1 || showDomainRaw === '1' || showDomainRaw === 'true') {
+        params.show_domain = '1';
+      } else if (showDomainRaw === false || showDomainRaw === 0 || showDomainRaw === '0' || showDomainRaw === 'false') {
+        params.show_domain = '0';
+      } else {
+        throw new DexmondError('Invalid show_domain flag: expected boolean or 0/1.', {
+          status: 400,
+          code: 'INVALID_PARAMS',
+        });
+      }
+    }
+    const path = `/v1/dnssec/badge${buildQuery(params)}`;
+    if (fmt === 'svg') {
+      return this._publicGetText(path, { accept: 'image/svg+xml', maxBytes: DNSSEC_SVG_MAX_BYTES });
+    }
+    return this._publicGet(path);
+  }
+
+  async _dnssecListMonitors(opts = {}) {
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    return this._fetchJson(this._resolveUrl('/v1/dnssec/monitors'), {
+      method: 'GET',
+      headers,
+    });
+  }
+
+  async _dnssecAddMonitor(domain, opts = {}) {
+    const cleanDomain = validateDnssecDomain(domain);
+    const body = { domain: cleanDomain };
+    const emailRaw = opts.alertEmail !== undefined ? opts.alertEmail : opts.alert_email;
+    if (emailRaw !== undefined && emailRaw !== null && emailRaw !== '') {
+      body.alert_email = validateDnssecAlertEmail(emailRaw);
+    }
+    const webhookRaw = opts.webhookUrl !== undefined ? opts.webhookUrl : opts.webhook_url;
+    if (webhookRaw !== undefined && webhookRaw !== null && webhookRaw !== '') {
+      body.webhook_url = validateDnssecWebhookUrl(webhookRaw);
+    }
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    return this._fetchJson(this._resolveUrl('/v1/dnssec/monitors'), {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
+
+  async _dnssecRemoveMonitor(domain, opts = {}) {
+    const cleanDomain = validateDnssecDomain(domain);
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    return this._fetchJson(this._resolveUrl(`/v1/dnssec/monitors?domain=${encodeURIComponent(cleanDomain)}`), {
+      method: 'DELETE',
+      headers,
+    });
+  }
+
+  async _dnssecSubmitDispute(payload, opts = {}) {
+    if (!isPlainObject(payload)) {
+      throw new DexmondError('DNSSEC dispute payload must be a plain object.', {
+        status: 400,
+        code: 'INVALID_PARAMS',
+      });
+    }
+    assertNoStaticServiceAccountOrEmbeddedCreds(payload);
+    const body = { ...payload };
+    body.domain = validateDnssecDomain(payload.domain);
+    if (opts.signReceipt === true) body.sign_receipt = true;
+    if (opts.dryRun === true) body.dry_run = true;
+    const headers = sanitizeExtraHeaders(opts.extraHeaders);
+    if (opts.idempotencyKey) {
+      headers['Idempotency-Key'] = validateHeaderString(opts.idempotencyKey, 'Idempotency-Key');
+    }
+    if (this.apiKey) {
+      return this._fetchJson(this._resolveUrl('/v1/dnssec/dispute'), {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      });
+    }
+    return this._publicPostJson('/v1/dnssec/dispute', body, { headers });
   }
 
   async health() {
@@ -2785,6 +3179,50 @@ export class DexmondUnifiedClient {
     return json;
   }
 
+  async _publicGetText(path, { accept = 'image/svg+xml', maxBytes = DNSSEC_SVG_MAX_BYTES } = {}) {
+    const pinnedUrl = this._resolveUrl(path);
+    const { res, text } = await fetchTextWithTimeout(
+      pinnedUrl,
+      { method: 'GET', headers: { Accept: accept } },
+      this.timeoutMs,
+      maxBytes
+    );
+    if (!res.ok) {
+      const secrets = collectHeaderSecrets({}, this.apiKey);
+      let json = null;
+      try { json = JSON.parse(text); } catch { json = null; }
+      throw new DexmondError(redactErrorText(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, secrets), {
+        status: res.status,
+        code: json?.error || `http_${res.status}`,
+        payload: redactErrorPayload(json || text, secrets),
+      });
+    }
+    return text;
+  }
+
+  async _publicPostJson(path, body, { headers: extraHeaders = {} } = {}) {
+    const pinnedUrl = this._resolveUrl(path);
+    const reqHeaders = {
+      ...sanitizeExtraHeaders(extraHeaders),
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    };
+    const secrets = collectHeaderSecrets(reqHeaders, this.apiKey);
+    const { res, json, text } = await fetchJsonWithTimeout(
+      pinnedUrl,
+      { method: 'POST', headers: reqHeaders, body: JSON.stringify(body) },
+      this.timeoutMs
+    );
+    if (!res.ok || (json && json.ok === false)) {
+      throw new DexmondError(redactErrorText(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, secrets), {
+        status: res.status,
+        code: json?.error || `http_${res.status}`,
+        payload: redactErrorPayload(json || text, secrets),
+      });
+    }
+    return json;
+  }
+
   async _fetchJson(url, init = {}) {
     const base = _parseValidatedBaseUrl(this.baseUrl, 'baseUrl');
     let parsedUrl;
@@ -2805,12 +3243,19 @@ export class DexmondUnifiedClient {
         code: 'missing_api_key',
       });
     }
+    const methodUpper = String(init.method || 'GET').toUpperCase();
+    const sanitizedInitHeaders = sanitizeExtraHeaders(init.headers);
     const headers = {
-      ...sanitizeExtraHeaders(init.headers),
-      'Content-Type': 'application/json',
+      ...sanitizedInitHeaders,
+      ...(methodUpper === 'DELETE' && init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
       'X-Dexmond-Key': this.apiKey,
       'X-API-Key': this.apiKey,
     };
+    if (methodUpper === 'DELETE' && init.body === undefined) {
+      for (const key of Object.keys(headers)) {
+        if (key.toLowerCase() === 'content-type') delete headers[key];
+      }
+    }
     const headerSecrets = collectHeaderSecrets(headers, this.apiKey);
 
     let lastErr = null;

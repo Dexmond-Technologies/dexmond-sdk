@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import ipaddress
+import re
 import urllib.parse
+from typing import Optional
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _BLOCKED_METADATA_HOSTS = frozenset(
@@ -32,10 +34,8 @@ def _is_blocked_ipv4(ip: ipaddress.IPv4Address) -> bool:
     return False
 
 
-def _parse_numeric_ipv4(raw: str) -> ipaddress.IPv4Address | None:
+def _parse_numeric_ipv4(raw: str) -> Optional[ipaddress.IPv4Address]:
     """Parse decimal, hex, octal, or shorthand IPv4 notations (e.g. 2852039166, 0xa9fea9fe, 0251.0376.0251.0376)."""
-    import re
-
     if re.fullmatch(r"(?:0x[0-9a-f]+|\d+)", raw, re.IGNORECASE):
         try:
             if raw.lower().startswith("0x"):
@@ -179,3 +179,98 @@ def _validate_safe_base_url(raw_url: str, flag_name: str = "--base-url") -> str:
         )
     clean_path = "" if parsed.path in ("", "/") else parsed.path.rstrip("/")
     return f"{scheme}://{parsed.netloc}{clean_path}"
+
+
+DNSSEC_DOMAIN_RE = re.compile(
+    r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9](?:[a-z0-9-]{0,57}[a-z0-9])?)$"
+)
+DNSSEC_COHORT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+_DNSSEC_RRTYPE_RE = re.compile(r"^[A-Za-z0-9]{1,16}$")
+_DNSSEC_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_ENCODED_DNSSEC_BAD_RE = re.compile(r"%2e|%2f|%5c", re.IGNORECASE)
+
+
+def _validate_dnssec_domain(domain: str) -> str:
+    """Strictly validate a DNSSEC FQDN (reject schemes, paths, traversal, encodings, whitespace, control chars, IP literals)."""
+    if not isinstance(domain, str) or not domain:
+        raise ValueError("INVALID_DOMAIN: DNSSEC domain must be a non-empty string.")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in domain):
+        raise ValueError("INVALID_DOMAIN: whitespace or control characters rejected in DNSSEC domain.")
+    if (
+        "://" in domain
+        or "/" in domain
+        or "\\" in domain
+        or "?" in domain
+        or "#" in domain
+        or "@" in domain
+        or ":" in domain
+        or "%" in domain
+        or ".." in domain
+        or domain.startswith(".")
+        or _ENCODED_DNSSEC_BAD_RE.search(domain)
+    ):
+        raise ValueError("INVALID_DOMAIN: schemes, paths, traversal, encodings, or IP literals rejected.")
+    lowered = domain.lower()
+    normalized = lowered[:-1] if lowered.endswith(".") else lowered
+    if (
+        not normalized
+        or normalized == "localhost"
+        or normalized.endswith(".localhost")
+        or normalized in ("metadata.google.internal", "metadata.goog")
+        or normalized.endswith(".metadata.goog")
+        or not DNSSEC_DOMAIN_RE.fullmatch(normalized)
+    ):
+        raise ValueError(
+            f"INVALID_DOMAIN: {domain!r} is not a valid FQDN (IP literals, schemes, paths, and metadata hosts rejected)."
+        )
+    return normalized
+
+
+def _validate_dnssec_cohort(cohort_id: str) -> str:
+    """Strictly validate a DNSSEC benchmark cohort identifier."""
+    if not isinstance(cohort_id, str) or not cohort_id:
+        raise ValueError("INVALID_COHORT: DNSSEC cohort must be a non-empty string.")
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in cohort_id):
+        raise ValueError("INVALID_COHORT: whitespace or control characters rejected in DNSSEC cohort.")
+    normalized = cohort_id.lower()
+    if ".." in normalized or not DNSSEC_COHORT_RE.fullmatch(normalized):
+        raise ValueError("INVALID_COHORT: cohort must match ^[a-z0-9][a-z0-9._-]{0,63}$ without '..'.")
+    return normalized
+
+
+def _validate_dnssec_rrtype(rrtype: str) -> str:
+    if not isinstance(rrtype, str) or not rrtype or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in rrtype):
+        raise ValueError("INVALID_RRTYPE: DNS rrtype must be 1-16 alphanumeric characters.")
+    if not _DNSSEC_RRTYPE_RE.fullmatch(rrtype):
+        raise ValueError("INVALID_RRTYPE: DNS rrtype must be 1-16 alphanumeric characters.")
+    return rrtype.upper()
+
+
+def _validate_dnssec_alert_email(email: str) -> str:
+    if (
+        not isinstance(email, str)
+        or not email
+        or len(email) > 254
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in email)
+        or not _DNSSEC_EMAIL_RE.fullmatch(email)
+    ):
+        raise ValueError("INVALID_ALERT_EMAIL: Invalid alert_email for DNSSEC monitor.")
+    return email
+
+
+def _validate_dnssec_webhook_url(raw_url: str) -> str:
+    if (
+        not isinstance(raw_url, str)
+        or not raw_url
+        or any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in raw_url)
+    ):
+        raise ValueError("INVALID_WEBHOOK_URL: webhook_url must be a valid https:// URL.")
+    parsed = urllib.parse.urlparse(raw_url)
+    if (parsed.scheme or "").lower() != "https":
+        raise ValueError("INVALID_WEBHOOK_URL: webhook_url only allows https://.")
+    if parsed.username or parsed.password:
+        raise ValueError("INVALID_WEBHOOK_URL: embedded URL credentials are forbidden in webhook_url.")
+    hostname = (parsed.hostname or "").strip().lower().strip("[]").rstrip(".")
+    if not hostname or _is_loopback_host(hostname) or _is_blocked_ssrf_host(hostname):
+        raise ValueError("SSRF_BLOCKED: Refusing private, loopback, link-local, or metadata webhook_url host.")
+    return raw_url

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 79-tool catalog (all 47 live api.dexmond.com/mcp tools
+ * Real MCP stdio JSON-RPC 2.0 end-to-end handshake, 85-tool catalog (all 47 live api.dexmond.com/mcp tools
  * incl. I-10/I-31/I-32 + CloudCut Terraform v2 + 4 Google Cloud M4 read-only tools + legacy aliases & loopback bridges), BYOK env header forwarding, credential-smuggling guard, and SSRF test.
  */
 import { spawn } from 'node:child_process';
@@ -244,7 +244,7 @@ try {
   assert.ok(init?.capabilities?.tools && init?.capabilities?.prompts && init?.capabilities?.resources);
 
   const tools = responses.get(2)?.result?.tools || [];
-  assert.equal(tools.length, 79, `Expected 79 tools (47 live api.dexmond.com/mcp + CloudCut v2 + 4 Google M4 + 27 legacy/bridge), got ${tools.length}`);
+  assert.equal(tools.length, 85, `Expected 85 tools (47 live api.dexmond.com/mcp + CloudCut v2 + 4 Google M4 + 6 DNSSEC + 27 legacy/bridge), got ${tools.length}`);
 
   const toolMap = new Map(tools.map((t) => [t.name, t]));
   assert.equal(toolMap.size, tools.length, 'Duplicate tool names detected');
@@ -254,7 +254,7 @@ try {
     assert.ok(toolMap.has(name), `Missing live api.dexmond.com/mcp tool: ${name}`);
   }
 
-  // Verify MCP 2025-06-18 annotations & zero API-key input arguments across all 79 tools
+  // Verify MCP 2025-06-18 annotations & zero API-key input arguments across all 85 tools
   const secretArgRe = /^(?:api[_-]?key|x[_-]?api[_-]?key|openai[_-]?api[_-]?key|anthropic[_-]?api[_-]?key|gemini[_-]?api[_-]?key|xai[_-]?api[_-]?key|access[_-]?token|private[_-]?key|x[_-]?vertex[_-]?access[_-]?token|webhook[_-]?secret|x[_-]?connector[_-]?credentials|connector[_-]?credentials)$/i;
   for (const t of tools) {
     assert.ok(t.annotations, `Tool ${t.name} missing MCP annotations`);

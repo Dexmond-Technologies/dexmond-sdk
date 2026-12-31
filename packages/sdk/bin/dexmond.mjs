@@ -1237,6 +1237,102 @@ async function runCloudcutScan(rawArgs, apiKey) {
   }
 }
 
+async function runDnssec(rawArgs) {
+  const [sub, ...rest] = rawArgs;
+  if (!sub || !['check', 'benchmark', 'badge', 'monitors'].includes(sub)) {
+    throw new Error('Usage: dexmond dnssec <check|benchmark|badge|monitors> [args...] (reads DEXMOND_API_KEY from env only — never CLI flag)');
+  }
+  for (const tok of rest) {
+    if (tok === '--key' || tok.startsWith('--key=') || tok === '--api-key' || tok.startsWith('--api-key=')) {
+      throw new Error('API_KEY_FLAG_FORBIDDEN: Set DEXMOND_API_KEY in the environment; never pass API keys via CLI flags.');
+    }
+  }
+  const envKey = process.env.DEXMOND_API_KEY || '';
+  if (sub === 'check') {
+    const flags = [];
+    let domain = '';
+    for (let i = 0; i < rest.length; i++) {
+      const tok = rest[i];
+      if (tok.startsWith('--')) {
+        flags.push(tok);
+        if (!tok.includes('=') && (tok === '--rrtype' || tok === '--base-url') && i + 1 < rest.length) {
+          flags.push(rest[++i]);
+        }
+      } else if (!domain) {
+        domain = tok;
+      } else {
+        throw new Error(`Unexpected argument "${tok}". Usage: dexmond dnssec check <domain> [--rrtype <type>] [--base-url <url>] [--json]`);
+      }
+    }
+    if (!domain) throw new Error('Usage: dexmond dnssec check <domain> [--rrtype <type>] [--base-url <url>] [--json]');
+    const parsed = parseFlagArgs(flags, { valueFlags: ['--rrtype', '--base-url'], boolFlags: ['--json'] });
+    const baseUrl = validateSafeBaseUrl(
+      parsed['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+      '--base-url'
+    );
+    const unified = new DexmondUnifiedClient({ apiKey: envKey, baseUrl });
+    const res = await unified.dnssec.check(domain, parsed['--rrtype'] ? { rrtype: parsed['--rrtype'] } : {});
+    out(res);
+    return;
+  }
+  if (sub === 'benchmark') {
+    const parsed = parseFlagArgs(rest, { valueFlags: ['--cohort', '--base-url'], boolFlags: ['--json'] });
+    const baseUrl = validateSafeBaseUrl(
+      parsed['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+      '--base-url'
+    );
+    const unified = new DexmondUnifiedClient({ baseUrl });
+    out(await unified.dnssec.benchmark(parsed['--cohort']));
+    return;
+  }
+  if (sub === 'badge') {
+    const flags = [];
+    let domain = '';
+    for (let i = 0; i < rest.length; i++) {
+      const tok = rest[i];
+      if (tok.startsWith('--')) {
+        flags.push(tok);
+        if (!tok.includes('=') && (tok === '--format' || tok === '--base-url') && i + 1 < rest.length) {
+          flags.push(rest[++i]);
+        }
+      } else if (!domain) {
+        domain = tok;
+      } else {
+        throw new Error(`Unexpected argument "${tok}". Usage: dexmond dnssec badge <domain> [--format json|shields|svg] [--show-domain] [--base-url <url>]`);
+      }
+    }
+    if (!domain) throw new Error('Usage: dexmond dnssec badge <domain> [--format json|shields|svg] [--show-domain] [--base-url <url>]');
+    const parsed = parseFlagArgs(flags, { valueFlags: ['--format', '--base-url'], boolFlags: ['--show-domain', '--json'] });
+    const baseUrl = validateSafeBaseUrl(
+      parsed['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+      '--base-url'
+    );
+    const fmt = String(parsed['--format'] || 'json').trim().toLowerCase();
+    const unified = new DexmondUnifiedClient({ baseUrl });
+    const res = await unified.dnssec.badge(domain, {
+      format: fmt,
+      ...(parsed['--show-domain'] ? { showDomain: true } : {}),
+    });
+    if (fmt === 'svg') {
+      process.stdout.write(String(res));
+      return;
+    }
+    out(res);
+    return;
+  }
+  // monitors
+  const parsed = parseFlagArgs(rest, { valueFlags: ['--base-url'], boolFlags: ['--json'] });
+  if (!envKey) {
+    throw new Error('Missing DEXMOND_API_KEY environment variable (required for dexmond dnssec monitors; never pass via CLI flag).');
+  }
+  const baseUrl = validateSafeBaseUrl(
+    parsed['--base-url'] || process.env.DEXMOND_UNIFIED_API_URL || process.env.DEXMOND_UNIFIED_API_BASE || DEFAULT_UNIFIED_URL,
+    '--base-url'
+  );
+  const unified = new DexmondUnifiedClient({ apiKey: envKey, baseUrl });
+  out(await unified.dnssec.listMonitors());
+}
+
 async function main() {
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     console.log(`Dexmond CLI v${CLI_VERSION} — Operational Infrastructure for AI Agents
@@ -1260,6 +1356,8 @@ Setup & Diagnostics:
 Security & Forensics:
   dexmond cloudcut-scan <dir|file> [--severity low|medium|high|critical] [--sign-receipt] [--base-url <url>] [--json]
                                    CloudCut Terraform Security Engine v2 multi-file IaC & attack-path scanner
+  dexmond dnssec <check|benchmark|badge|monitors> [--base-url <url>] [--json]
+                                   DNSSEC Guardian checks, benchmarks, badges & monitors (env DEXMOND_API_KEY only)
   dexmond dlp "<text|file>"        Shield DLP & GDPR PII secret scanner
   dexmond prompt-guard "<text>"    Shield AI prompt injection firewall
   dexmond domain <example.com>     External TLS / DNS / security header grader
@@ -1310,6 +1408,11 @@ Jobs & Universal Caller:
 
   if (cmd === 'google-vertex-models') {
     await runGoogleVertexModels(args);
+    return;
+  }
+
+  if (cmd === 'dnssec') {
+    await runDnssec(args);
     return;
   }
 

@@ -75,6 +75,67 @@ export function resolvePinnedUrl(baseUrl: string, requestPath: string): string;
 
 export const CLOUDCUT_SCAN_ID_RE: RegExp;
 export const CONNECTOR_PROVIDER_RE: RegExp;
+export const DNSSEC_DOMAIN_RE: RegExp;
+export const DNSSEC_COHORT_RE: RegExp;
+
+export function validateDnssecDomain(domain: string): string;
+export function validateDnssecCohort(cohortId: string): string;
+
+export type DnssecBadgeFormat = 'svg' | 'shields' | 'json';
+
+export interface DnssecRequestOptions {
+  idempotencyKey?: string;
+  extraHeaders?: Record<string, string>;
+}
+
+export interface DnssecCheckOptions extends DnssecRequestOptions {
+  rrtype?: string;
+  method?: 'GET' | 'POST';
+  authenticated?: boolean;
+  signReceipt?: boolean;
+  dryRun?: boolean;
+}
+
+export interface DnssecPortfolioOptions extends DnssecRequestOptions {
+  signReceipt?: boolean;
+  dryRun?: boolean;
+}
+
+export interface DnssecBadgeOptions {
+  format?: DnssecBadgeFormat;
+  showDomain?: boolean | 0 | 1 | '0' | '1';
+  show_domain?: boolean | 0 | 1 | '0' | '1';
+}
+
+export interface DnssecAddMonitorOptions extends DnssecRequestOptions {
+  alertEmail?: string;
+  alert_email?: string;
+  webhookUrl?: string;
+  webhook_url?: string;
+}
+
+export interface DnssecDisputePayload {
+  domain: string;
+  reason?: string;
+  evidence?: unknown;
+  contact_email?: string;
+  expected_status?: string;
+  notes?: string;
+  [key: string]: unknown;
+}
+
+export interface DnssecNamespace {
+  check(domain: string, opts?: DnssecCheckOptions): Promise<Record<string, unknown>>;
+  portfolio(domains: string[], opts?: DnssecPortfolioOptions): Promise<Record<string, unknown>>;
+  benchmark(cohortId?: string): Promise<Record<string, unknown>>;
+  badge(domain: string, opts: DnssecBadgeOptions & { format: 'svg' }): Promise<string>;
+  badge(domain: string, opts?: DnssecBadgeOptions & { format?: 'json' | 'shields' }): Promise<Record<string, unknown>>;
+  badge(domain: string, opts?: DnssecBadgeOptions): Promise<string | Record<string, unknown>>;
+  listMonitors(opts?: DnssecRequestOptions): Promise<Record<string, unknown>>;
+  addMonitor(domain: string, opts?: DnssecAddMonitorOptions): Promise<Record<string, unknown>>;
+  removeMonitor(domain: string, opts?: DnssecRequestOptions): Promise<Record<string, unknown>>;
+  submitDispute(payload: DnssecDisputePayload, opts?: DnssecPortfolioOptions): Promise<Record<string, unknown>>;
+}
 
 export interface OrbitalLifetimeParams {
   norad_id?: number;
@@ -571,6 +632,9 @@ export class DexmondUnifiedClient {
 
   // Elysium Orbital Lifetime Estimate (I-10)
   estimateOrbitalLifetime(params: OrbitalLifetimeParams, opts?: UnifiedExecuteOptions): Promise<UnifiedExecuteResponse>;
+
+  // DNSSEC Guardian API (/v1/dnssec/*)
+  dnssec: DnssecNamespace;
 
   // Third-Party Enterprise Connectors (I-31 execute/validate, I-32 webhook verify)
   connectors: {

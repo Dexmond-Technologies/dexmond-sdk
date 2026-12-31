@@ -12,9 +12,18 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple, Union
 
-from ._url import _validate_http_url
+from ._url import (
+    DNSSEC_COHORT_RE,
+    DNSSEC_DOMAIN_RE,
+    _validate_dnssec_alert_email,
+    _validate_dnssec_cohort,
+    _validate_dnssec_domain,
+    _validate_dnssec_rrtype,
+    _validate_dnssec_webhook_url,
+    _validate_http_url,
+)
 from .errors import DexmondAPIError
 
 
@@ -130,6 +139,23 @@ _ENCODED_SEG_RE = re.compile(r"%2e|%2f|%5c", re.IGNORECASE)
 CLOUDCUT_SCAN_ID_RE = re.compile(r"\Acc_tf_[0-9a-f]{16}\Z")
 CLOUDCUT_VALID_SEVERITIES = frozenset({"low", "medium", "high", "critical"})
 CONNECTOR_PROVIDER_RE = re.compile(r"\A[a-z0-9][a-z0-9_-]{0,63}\Z")
+DNSSEC_MAX_PORTFOLIO_DOMAINS = 25
+DNSSEC_BADGE_FORMATS = frozenset({"svg", "shields", "json"})
+DNSSEC_SVG_MAX_BYTES = 128 * 1024
+__all__ = [
+    "DEFAULT_UNIFIED_BASE_URL",
+    "DEFAULT_COMMERCE_BASE_URL",
+    "VALID_TOOL_FORMATS",
+    "CLOUDCUT_SCAN_ID_RE",
+    "CLOUDCUT_VALID_SEVERITIES",
+    "CONNECTOR_PROVIDER_RE",
+    "DNSSEC_DOMAIN_RE",
+    "DNSSEC_COHORT_RE",
+    "DexmondUnifiedClient",
+    "discover_modules",
+    "fetch_tools",
+    "get_billing_economics",
+]
 _WIN_DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
@@ -465,6 +491,92 @@ def _http_get_json(url: str, timeout: float = 30.0) -> Dict[str, Any]:
         raise DexmondAPIError(str(msg), status=exc.code, payload=parsed or raw) from exc
 
 
+def _http_get_text(
+    url: str,
+    *,
+    accept: str = "image/svg+xml",
+    timeout: float = 30.0,
+    max_bytes: int = DNSSEC_SVG_MAX_BYTES,
+    api_key: str = "",
+    extra_secrets: Sequence[str] = (),
+) -> str:
+    validated_url = _validate_http_url(url)
+    req = urllib.request.Request(
+        validated_url,
+        headers={"Accept": accept, "User-Agent": _USER_AGENT},
+        method="GET",
+    )
+    try:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
+            data = resp.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise DexmondAPIError(
+                    f"RESPONSE_TOO_LARGE: Upstream response exceeded {max_bytes} bytes.",
+                    status=502,
+                    payload={"error": "RESPONSE_TOO_LARGE"},
+                )
+            return data.decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raw = exc.read(max_bytes + 1).decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+        msg = (
+            (parsed.get("message") or parsed.get("error"))
+            if isinstance(parsed, dict)
+            else f"Dexmond API HTTP {exc.code}"
+        )
+        raise DexmondAPIError(
+            str(_scrub_secret_obj(str(msg), api_key, extra_secrets)),
+            status=exc.code,
+            payload=_scrub_secret_obj(parsed or raw, api_key, extra_secrets),
+        ) from exc
+
+
+def _http_public_post_json(
+    url: str,
+    body: Dict[str, Any],
+    *,
+    timeout: float = 30.0,
+    extra_headers: Optional[Dict[str, str]] = None,
+    api_key: str = "",
+) -> Dict[str, Any]:
+    validated_url = _validate_http_url(url)
+    headers = {
+        **_sanitize_extra_headers(extra_headers),
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": _USER_AGENT,
+    }
+    header_secrets = _collect_header_secrets(headers)
+    req = urllib.request.Request(
+        validated_url,
+        data=json.dumps(body).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    try:
+        with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        try:
+            parsed = json.loads(raw)
+        except Exception:
+            parsed = None
+        msg = (
+            (parsed.get("message") or parsed.get("error"))
+            if isinstance(parsed, dict)
+            else f"Dexmond API HTTP {exc.code}"
+        )
+        raise DexmondAPIError(
+            str(_scrub_secret_obj(str(msg), api_key, header_secrets)),
+            status=exc.code,
+            payload=_scrub_secret_obj(parsed or raw, api_key, header_secrets),
+        ) from exc
+
+
 def discover_modules(
     *,
     base_url: Optional[str] = None,
@@ -539,7 +651,12 @@ def fetch_tools(
             f"format must be one of: openai, claude, gemini, mcp (received {format!r}).",
             status=400,
         )
-    raw_base = (base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL).rstrip("/")
+    raw_base = (
+        base_url
+        or os.environ.get("DEXMOND_UNIFIED_API_BASE")
+        or os.environ.get("DEXMOND_UNIFIED_API_URL")
+        or DEFAULT_UNIFIED_BASE_URL
+    ).rstrip("/")
     endpoint = raw_base if raw_base.endswith("/v1/tools") else f"{raw_base}/v1/tools"
     qs = _build_query({"format": fmt, "module": module, "tier": tier})
     return _http_get_json(f"{endpoint}{qs}", timeout=timeout)
@@ -551,7 +668,12 @@ def get_billing_economics(
     timeout: float = 30.0,
 ) -> Dict[str, Any]:
     """Fetch public unit economics & per-plan pricing from Unified API v1.4 (`GET /v1/billing/economics`)."""
-    raw_base = (base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL).rstrip("/")
+    raw_base = (
+        base_url
+        or os.environ.get("DEXMOND_UNIFIED_API_BASE")
+        or os.environ.get("DEXMOND_UNIFIED_API_URL")
+        or DEFAULT_UNIFIED_BASE_URL
+    ).rstrip("/")
     endpoint = raw_base if raw_base.endswith("/v1/billing/economics") else f"{raw_base}/v1/billing/economics"
     return _http_get_json(endpoint, timeout=timeout)
 
@@ -593,6 +715,206 @@ class _ConnectorsNamespace:
         return self._client.verify_connector_webhook(provider, **kwargs)
 
 
+class _DnssecNamespace:
+    def __init__(self, client: "DexmondUnifiedClient") -> None:
+        self._client = client
+
+    def check(
+        self,
+        domain: str,
+        *,
+        rrtype: Optional[str] = None,
+        method: Optional[str] = None,
+        authenticated: bool = False,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        clean_domain = _validate_dnssec_domain(domain)
+        clean_rrtype = _validate_dnssec_rrtype(rrtype) if rrtype not in (None, "") else None
+        force_post = (method or "").upper() == "POST" or bool(clean_rrtype) or sign_receipt or dry_run
+        headers = _sanitize_extra_headers(extra_headers)
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        if force_post:
+            body: Dict[str, Any] = {"domain": clean_domain}
+            if clean_rrtype:
+                body["rrtype"] = clean_rrtype
+            if sign_receipt:
+                body["sign_receipt"] = True
+            if dry_run:
+                body["dry_run"] = True
+            if self._client.api_key or authenticated:
+                return self._client._request(
+                    "POST",
+                    f"{self._client.base_url}/v1/dnssec/check",
+                    body=body,
+                    extra_headers=headers or None,
+                )
+            return _http_public_post_json(
+                f"{self._client.base_url}/v1/dnssec/check",
+                body,
+                timeout=self._client.timeout,
+                extra_headers=headers or None,
+                api_key=self._client.api_key,
+            )
+        url = f"{self._client.base_url}/v1/dnssec/check?domain={urllib.parse.quote(clean_domain, safe='')}"
+        if self._client.api_key or authenticated:
+            return self._client._request("GET", url, extra_headers=headers or None)
+        return _http_get_json(url, timeout=self._client.timeout)
+
+    def portfolio(
+        self,
+        domains: Sequence[str],
+        *,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        if not isinstance(domains, (list, tuple)) or len(domains) == 0 or len(domains) > DNSSEC_MAX_PORTFOLIO_DOMAINS:
+            raise ValueError(
+                f"INVALID_PORTFOLIO_DOMAINS: DNSSEC portfolio requires between 1 and {DNSSEC_MAX_PORTFOLIO_DOMAINS} domains."
+            )
+        cleaned_domains = [_validate_dnssec_domain(d) for d in domains]
+        body: Dict[str, Any] = {"domains": cleaned_domains}
+        if sign_receipt:
+            body["sign_receipt"] = True
+        if dry_run:
+            body["dry_run"] = True
+        headers = _sanitize_extra_headers(extra_headers)
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        return self._client._request(
+            "POST",
+            f"{self._client.base_url}/v1/dnssec/portfolio",
+            body=body,
+            extra_headers=headers or None,
+        )
+
+    def benchmark(self, cohort_id: Optional[str] = None) -> Dict[str, Any]:
+        url = f"{self._client.base_url}/v1/dnssec/benchmark"
+        if cohort_id not in (None, ""):
+            cohort = _validate_dnssec_cohort(cohort_id)
+            url = f"{url}?cohort={urllib.parse.quote(cohort, safe='')}"
+        return _http_get_json(url, timeout=self._client.timeout)
+
+    def badge(
+        self,
+        domain: str,
+        *,
+        format: str = "json",
+        show_domain: Optional[Union[bool, int, str]] = None,
+    ) -> Union[str, Dict[str, Any]]:
+        clean_domain = _validate_dnssec_domain(domain)
+        fmt = str(format or "json").strip().lower()
+        if fmt not in DNSSEC_BADGE_FORMATS:
+            raise ValueError(f"INVALID_BADGE_FORMAT: format must be one of svg, shields, json (got {format!r}).")
+        params: Dict[str, Optional[str]] = {"domain": clean_domain, "format": fmt}
+        if show_domain is not None:
+            if show_domain in (True, 1, "1", "true"):
+                params["show_domain"] = "1"
+            elif show_domain in (False, 0, "0", "false"):
+                params["show_domain"] = "0"
+            else:
+                raise ValueError("INVALID_PARAMS: show_domain must be a boolean or 0/1.")
+        url = f"{self._client.base_url}/v1/dnssec/badge{_build_query(params)}"
+        if fmt == "svg":
+            return _http_get_text(
+                url,
+                accept="image/svg+xml",
+                timeout=self._client.timeout,
+                max_bytes=DNSSEC_SVG_MAX_BYTES,
+                api_key=self._client.api_key,
+            )
+        return _http_get_json(url, timeout=self._client.timeout)
+
+    def list_monitors(self, *, extra_headers: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        headers = _sanitize_extra_headers(extra_headers)
+        return self._client._request(
+            "GET",
+            f"{self._client.base_url}/v1/dnssec/monitors",
+            extra_headers=headers or None,
+        )
+
+    def add_monitor(
+        self,
+        domain: str,
+        *,
+        alert_email: Optional[str] = None,
+        webhook_url: Optional[str] = None,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        clean_domain = _validate_dnssec_domain(domain)
+        body: Dict[str, Any] = {"domain": clean_domain}
+        if alert_email not in (None, ""):
+            body["alert_email"] = _validate_dnssec_alert_email(alert_email)
+        if webhook_url not in (None, ""):
+            body["webhook_url"] = _validate_dnssec_webhook_url(webhook_url)
+        headers = _sanitize_extra_headers(extra_headers)
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        return self._client._request(
+            "POST",
+            f"{self._client.base_url}/v1/dnssec/monitors",
+            body=body,
+            extra_headers=headers or None,
+        )
+
+    def remove_monitor(
+        self,
+        domain: str,
+        *,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        clean_domain = _validate_dnssec_domain(domain)
+        headers = _sanitize_extra_headers(extra_headers)
+        return self._client._request(
+            "DELETE",
+            f"{self._client.base_url}/v1/dnssec/monitors?domain={urllib.parse.quote(clean_domain, safe='')}",
+            body=None,
+            extra_headers=headers or None,
+        )
+
+    def submit_dispute(
+        self,
+        payload: Dict[str, Any],
+        *,
+        sign_receipt: bool = False,
+        dry_run: bool = False,
+        idempotency_key: Optional[str] = None,
+        extra_headers: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("INVALID_PARAMS: DNSSEC dispute payload must be a dict.")
+        _assert_no_embedded_creds(payload)
+        body = dict(payload)
+        body["domain"] = _validate_dnssec_domain(payload.get("domain", ""))
+        if sign_receipt:
+            body["sign_receipt"] = True
+        if dry_run:
+            body["dry_run"] = True
+        headers = _sanitize_extra_headers(extra_headers)
+        if idempotency_key:
+            headers["Idempotency-Key"] = _validate_header_string(idempotency_key, "Idempotency-Key")
+        if self._client.api_key:
+            return self._client._request(
+                "POST",
+                f"{self._client.base_url}/v1/dnssec/dispute",
+                body=body,
+                extra_headers=headers or None,
+            )
+        return _http_public_post_json(
+            f"{self._client.base_url}/v1/dnssec/dispute",
+            body,
+            timeout=self._client.timeout,
+            extra_headers=headers or None,
+            api_key=self._client.api_key,
+        )
+
+
 class DexmondUnifiedClient:
     """Zero-dependency client for Dexmond Unified Commercial API v1.4 (`https://api.dexmond.com`)."""
 
@@ -605,12 +927,18 @@ class DexmondUnifiedClient:
     ) -> None:
         self.api_key = api_key if api_key is not None else os.environ.get("DEXMOND_API_KEY", "")
         self.base_url = _validate_http_url(
-            (base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL).rstrip("/")
+            (
+                base_url
+                or os.environ.get("DEXMOND_UNIFIED_API_BASE")
+                or os.environ.get("DEXMOND_UNIFIED_API_URL")
+                or DEFAULT_UNIFIED_BASE_URL
+            ).rstrip("/")
         )
         self.timeout = timeout
         self.max_retries = max_retries
         self.cloudcut = _CloudcutNamespace(self)
         self.connectors = _ConnectorsNamespace(self)
+        self.dnssec = _DnssecNamespace(self)
 
     # --- Public / Discovery endpoints ---
 
@@ -2786,11 +3114,13 @@ class DexmondUnifiedClient:
         data = json.dumps(body).encode("utf-8") if body is not None else None
         headers = {
             **_sanitize_extra_headers(extra_headers),
-            "Content-Type": "application/json",
+            **({"Content-Type": "application/json"} if body is not None else {}),
             "User-Agent": _USER_AGENT,
             "X-Dexmond-Key": self.api_key,
             "X-API-Key": self.api_key,
         }
+        if method.upper() == "DELETE" and body is None:
+            headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
         header_secrets = _collect_header_secrets(headers)
         validated_url = _validate_http_url(url)
         last_err: Optional[Exception] = None

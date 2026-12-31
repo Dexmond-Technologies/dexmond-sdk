@@ -11,6 +11,14 @@ import type {
   ConnectorValidateParams,
   ConnectorWebhookVerifyOptions,
   ConnectorWebhookVerifyParams,
+  DnssecAddMonitorOptions,
+  DnssecBadgeFormat,
+  DnssecBadgeOptions,
+  DnssecCheckOptions,
+  DnssecDisputePayload,
+  DnssecNamespace,
+  DnssecPortfolioOptions,
+  DnssecRequestOptions,
   DexmondUnifiedClient,
   DiscoverModulesOptions,
   DroneMissionValidateParams,
@@ -117,6 +125,18 @@ export class DexmondClient {
     execute(provider: string, params: ConnectorExecuteParams, opts?: ConnectorRequestOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
     verifyWebhook(provider: string, params: ConnectorWebhookVerifyParams, opts?: ConnectorWebhookVerifyOptions & UnifiedClientOptions): Promise<UnifiedExecuteResponse>;
   };
+  dnssec: {
+    check(domain: string, opts?: DnssecCheckOptions & UnifiedClientOptions): Promise<Record<string, unknown>>;
+    portfolio(domains: string[], opts?: DnssecPortfolioOptions & UnifiedClientOptions): Promise<Record<string, unknown>>;
+    benchmark(cohortId?: string, opts?: UnifiedClientOptions): Promise<Record<string, unknown>>;
+    badge(domain: string, opts: DnssecBadgeOptions & UnifiedClientOptions & { format: 'svg' }): Promise<string>;
+    badge(domain: string, opts?: DnssecBadgeOptions & UnifiedClientOptions & { format?: 'json' | 'shields' }): Promise<Record<string, unknown>>;
+    badge(domain: string, opts?: DnssecBadgeOptions & UnifiedClientOptions): Promise<string | Record<string, unknown>>;
+    listMonitors(opts?: DnssecRequestOptions & UnifiedClientOptions): Promise<Record<string, unknown>>;
+    addMonitor(domain: string, opts?: DnssecAddMonitorOptions & UnifiedClientOptions): Promise<Record<string, unknown>>;
+    removeMonitor(domain: string, opts?: DnssecRequestOptions & UnifiedClientOptions): Promise<Record<string, unknown>>;
+    submitDispute(payload: DnssecDisputePayload, opts?: DnssecPortfolioOptions & UnifiedClientOptions): Promise<Record<string, unknown>>;
+  };
   law: { gdprScreen(text: string): Promise<DexmondResponse> };
   sentinel: { policyCompile(input: Record<string, unknown>): Promise<DexmondResponse> };
   intellidex: { analyze(input: Record<string, unknown>): Promise<DexmondResponse> };
@@ -185,6 +205,10 @@ export {
   GOOGLE_VERTEX_EU_LOCATIONS,
   CLOUDCUT_SCAN_ID_RE,
   CONNECTOR_PROVIDER_RE,
+  DNSSEC_DOMAIN_RE,
+  DNSSEC_COHORT_RE,
+  validateDnssecDomain,
+  validateDnssecCohort,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,
@@ -192,6 +216,14 @@ export {
   isLoopbackUrl,
   validateSafeBaseUrl,
   resolvePinnedUrl,
+  type DnssecBadgeFormat,
+  type DnssecRequestOptions,
+  type DnssecCheckOptions,
+  type DnssecPortfolioOptions,
+  type DnssecBadgeOptions,
+  type DnssecAddMonitorOptions,
+  type DnssecDisputePayload,
+  type DnssecNamespace,
   type GoogleVertexEuLocation,
   type GoogleAdkValidateMode,
   type GoogleRequestOptions,
