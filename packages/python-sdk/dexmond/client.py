@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import secrets
 import time
@@ -489,7 +490,11 @@ class DexmondClient:
                 except Exception:
                     parsed = None
                 if exc.code in (429, 503) and attempt < self.max_retries:
-                    wait = min(5.0, float((parsed or {}).get("retry_after", attempt + 1)))
+                    try:
+                        retry_raw = float((parsed or {}).get("retry_after"))
+                    except (TypeError, ValueError):
+                        retry_raw = float("nan")
+                    wait = min(5.0, retry_raw if (math.isfinite(retry_raw) and retry_raw > 0) else float(attempt + 1))
                     time.sleep(wait)
                     continue
                 msg = (parsed or {}).get("error") if isinstance(parsed, dict) else f"Dexmond API HTTP {exc.code}"

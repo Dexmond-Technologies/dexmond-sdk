@@ -1,4 +1,4 @@
-# Smithery / MCP Directory Manifest for @dexmond/mcp-server v2.9.0 (85 annotated tools incl. all 47 live Unified API tools + CloudCut v2 + 4 Google Cloud M4 tools + 6 DNSSEC Guardian tools, MCP 2025-06-18)
+# Legacy Smithery/Arcade MCP Directory Manifest for @dexmond/mcp-server v2.9.0 (stdio-compatible; 85 annotated tools incl. all 47 live Unified API tools + CloudCut v2 + 4 Google Cloud M4 tools + 6 DNSSEC Guardian tools, MCP 2025-06-18). Note: Smithery's hosted proxy was absorbed into Arcade; prefer `npx -y @dexmond/mcp-server` or Official MCP Registry (`com.dexmond/dexmond-mcp`).
 startCommand:
   type: stdio
   configSchema:

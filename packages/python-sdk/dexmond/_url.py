@@ -17,6 +17,36 @@ _BLOCKED_METADATA_HOSTS = frozenset(
     }
 )
 _CGNAT_NET = ipaddress.IPv4Network("100.64.0.0/10")
+_BLOCKED_INTERNAL_SUFFIXES = (
+    ".internal",
+    ".local",
+    ".localdomain",
+    ".lan",
+    ".arpa",
+    ".home",
+    ".corp",
+    ".intranet",
+    ".consul",
+    ".svc",
+    ".private",
+    ".onion",
+    ".test",
+    ".example",
+    ".invalid",
+)
+_BLOCKED_IPV6_NETS = (
+    ipaddress.IPv6Network("::/16"),          # unspecified, ::1, IPv4-compat, IPv4-mapped ::ffff:0:0/96, SIIT
+    ipaddress.IPv6Network("64:ff9b::/96"),   # NAT64 well-known
+    ipaddress.IPv6Network("64:ff9b:1::/48"), # NAT64 local-use
+    ipaddress.IPv6Network("100::/64"),       # discard-only
+    ipaddress.IPv6Network("2001::/32"),      # Teredo
+    ipaddress.IPv6Network("2001:db8::/32"),  # documentation
+    ipaddress.IPv6Network("2002::/16"),      # 6to4
+    ipaddress.IPv6Network("fc00::/7"),       # ULA
+    ipaddress.IPv6Network("fe80::/10"),      # link-local
+    ipaddress.IPv6Network("fec0::/10"),      # deprecated site-local
+    ipaddress.IPv6Network("ff00::/8"),       # multicast
+)
 
 
 def _is_loopback_host(hostname: str) -> bool:
@@ -24,9 +54,14 @@ def _is_loopback_host(hostname: str) -> bool:
     return host in _LOOPBACK_HOSTS
 
 
-def _is_blocked_ipv4(ip: ipaddress.IPv4Address) -> bool:
+def _has_blocked_internal_suffix(hostname: str) -> bool:
+    raw = (hostname or "").strip().lower().strip("[]").rstrip(".")
+    return any(raw == s[1:] or raw.endswith(s) for s in _BLOCKED_INTERNAL_SUFFIXES)
+
+
+def _is_blocked_ipv4(ip: ipaddress.IPv4Address, *, block_loopback: bool = False) -> bool:
     if ip.is_loopback:
-        return False
+        return block_loopback
     if ip.is_private or ip.is_link_local or ip.is_unspecified or ip.is_reserved or ip.is_multicast:
         return True
     if ip in _CGNAT_NET:
@@ -76,27 +111,35 @@ def _parse_numeric_ipv4(raw: str) -> Optional[ipaddress.IPv4Address]:
     return None
 
 
-def _is_blocked_ssrf_host(hostname: str) -> bool:
+def _is_blocked_ssrf_host(hostname: str, *, block_loopback: bool = False) -> bool:
     raw = (hostname or "").strip().lower().strip("[]").rstrip(".")
     if not raw:
         return True
     if raw in _BLOCKED_METADATA_HOSTS or raw.endswith(".internal") or raw.endswith(".local"):
         return True
+    if block_loopback and (raw == "localhost" or raw.endswith(".localhost") or _has_blocked_internal_suffix(raw)):
+        return True
     # Strip IPv6 zone identifier if present (e.g. fe80::1%eth0)
     ip_candidate = raw.split("%", 1)[0]
     numeric_v4 = _parse_numeric_ipv4(ip_candidate)
     if numeric_v4 is not None:
-        return _is_blocked_ipv4(numeric_v4)
+        return _is_blocked_ipv4(numeric_v4, block_loopback=block_loopback)
     try:
         ip = ipaddress.ip_address(ip_candidate)
     except ValueError:
         return False
     if isinstance(ip, ipaddress.IPv4Address):
-        return _is_blocked_ipv4(ip)
+        return _is_blocked_ipv4(ip, block_loopback=block_loopback)
     if ip.ipv4_mapped is not None:
-        return _is_blocked_ipv4(ip.ipv4_mapped)
+        if block_loopback:
+            return True
+        return _is_blocked_ipv4(ip.ipv4_mapped, block_loopback=False)
     if ip.is_loopback:
-        return False
+        return block_loopback
+    if any(ip in net for net in _BLOCKED_IPV6_NETS):
+        return True
+    if block_loopback and not ip.is_global:
+        return True
     if ip.is_private or ip.is_link_local or ip.is_unspecified or ip.is_reserved or ip.is_multicast:
         return True
     return False
@@ -218,10 +261,11 @@ def _validate_dnssec_domain(domain: str) -> str:
         or normalized.endswith(".localhost")
         or normalized in ("metadata.google.internal", "metadata.goog")
         or normalized.endswith(".metadata.goog")
+        or _has_blocked_internal_suffix(normalized)
         or not DNSSEC_DOMAIN_RE.fullmatch(normalized)
     ):
         raise ValueError(
-            f"INVALID_DOMAIN: {domain!r} is not a valid FQDN (IP literals, schemes, paths, and metadata hosts rejected)."
+            f"INVALID_DOMAIN: {domain!r} is not a valid FQDN (IP literals, schemes, paths, reserved TLDs, and metadata hosts rejected)."
         )
     return normalized
 
@@ -268,9 +312,15 @@ def _validate_dnssec_webhook_url(raw_url: str) -> str:
     parsed = urllib.parse.urlparse(raw_url)
     if (parsed.scheme or "").lower() != "https":
         raise ValueError("INVALID_WEBHOOK_URL: webhook_url only allows https://.")
-    if parsed.username or parsed.password:
+    if "@" in (parsed.netloc or "") or parsed.username is not None or parsed.password is not None:
         raise ValueError("INVALID_WEBHOOK_URL: embedded URL credentials are forbidden in webhook_url.")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("INVALID_WEBHOOK_URL: invalid port in webhook_url.") from exc
+    if port not in (None, 443):
+        raise ValueError("INVALID_WEBHOOK_URL: webhook_url port must be empty or 443.")
     hostname = (parsed.hostname or "").strip().lower().strip("[]").rstrip(".")
-    if not hostname or _is_loopback_host(hostname) or _is_blocked_ssrf_host(hostname):
-        raise ValueError("SSRF_BLOCKED: Refusing private, loopback, link-local, or metadata webhook_url host.")
+    if not hostname or _is_loopback_host(hostname) or _is_blocked_ssrf_host(hostname, block_loopback=True):
+        raise ValueError("SSRF_BLOCKED: Refusing private, loopback, link-local, reserved, or metadata webhook_url host.")
     return raw_url

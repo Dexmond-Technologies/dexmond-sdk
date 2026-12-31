@@ -39,8 +39,11 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
-_RESERVED_AUTH_HEADERS = frozenset({"x-dexmond-key", "x-api-key", "content-type"})
-_DEX_KEY_TOKEN_RE = re.compile(r"\b(dx_(?:live|test)_[A-Za-z0-9_-]{8,})\b")
+_RESERVED_AUTH_HEADERS = frozenset({"x-dexmond-key", "x-api-key", "authorization", "content-type"})
+_DEX_KEY_TOKEN_RE = re.compile(
+    r"\b(?:dx_(?:live|test)_[A-Za-z0-9_-]{8,}|whsec_[A-Za-z0-9_-]{8,}|sk_live_[A-Za-z0-9_-]{8,}|ghp_[A-Za-z0-9]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b"
+)
+_DEFAULT_MAX_JSON_BYTES = 4 * 1024 * 1024
 _SECRET_HEADER_NAMES = frozenset(
     {
         "authorization",
@@ -467,7 +470,18 @@ def _is_legacy_commerce_host(base_url: str) -> bool:
         return False
 
 
-def _http_get_json(url: str, timeout: float = 30.0) -> Dict[str, Any]:
+def _read_bounded_bytes(stream: Any, max_bytes: int = _DEFAULT_MAX_JSON_BYTES) -> bytes:
+    data = stream.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise DexmondAPIError(
+            f"RESPONSE_TOO_LARGE: Upstream response exceeded {max_bytes} bytes.",
+            status=502,
+            payload={"error": "RESPONSE_TOO_LARGE"},
+        )
+    return data
+
+
+def _http_get_json(url: str, timeout: float = 30.0, max_bytes: int = _DEFAULT_MAX_JSON_BYTES) -> Dict[str, Any]:
     validated_url = _validate_http_url(url)
     req = urllib.request.Request(
         validated_url,
@@ -476,9 +490,9 @@ def _http_get_json(url: str, timeout: float = 30.0) -> Dict[str, Any]:
     )
     try:
         with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
-            return json.loads(resp.read().decode("utf-8"))
+            return json.loads(_read_bounded_bytes(resp, max_bytes).decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace")
+        raw = exc.read(max_bytes + 1).decode("utf-8", errors="replace")
         try:
             parsed = json.loads(raw)
         except Exception:
@@ -539,6 +553,7 @@ def _http_public_post_json(
     body: Dict[str, Any],
     *,
     timeout: float = 30.0,
+    max_bytes: int = _DEFAULT_MAX_JSON_BYTES,
     extra_headers: Optional[Dict[str, str]] = None,
     api_key: str = "",
 ) -> Dict[str, Any]:
@@ -558,9 +573,9 @@ def _http_public_post_json(
     )
     try:
         with _NO_REDIRECT_OPENER.open(req, timeout=timeout) as resp:  # nosec B310
-            return json.loads(resp.read().decode("utf-8"))
+            return json.loads(_read_bounded_bytes(resp, max_bytes).decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raw = exc.read().decode("utf-8", errors="replace")
+        raw = exc.read(max_bytes + 1).decode("utf-8", errors="replace")
         try:
             parsed = json.loads(raw)
         except Exception:
@@ -808,7 +823,9 @@ class _DnssecNamespace:
         show_domain: Optional[Union[bool, int, str]] = None,
     ) -> Union[str, Dict[str, Any]]:
         clean_domain = _validate_dnssec_domain(domain)
-        fmt = str(format or "json").strip().lower()
+        if not isinstance(format, str):
+            raise ValueError(f"INVALID_BADGE_FORMAT: format must be a string (svg, shields, or json), got {type(format).__name__}.")
+        fmt = format.strip().lower()
         if fmt not in DNSSEC_BADGE_FORMATS:
             raise ValueError(f"INVALID_BADGE_FORMAT: format must be one of svg, shields, json (got {format!r}).")
         params: Dict[str, Optional[str]] = {"domain": clean_domain, "format": fmt}
@@ -892,6 +909,12 @@ class _DnssecNamespace:
         _assert_no_embedded_creds(payload)
         body = dict(payload)
         body["domain"] = _validate_dnssec_domain(payload.get("domain", ""))
+        contact_email = payload.get("contact_email")
+        if contact_email not in (None, ""):
+            body["contact_email"] = _validate_dnssec_alert_email(contact_email)
+        evidence_url = payload.get("evidence_url")
+        if evidence_url not in (None, ""):
+            body["evidence_url"] = _validate_dnssec_webhook_url(evidence_url)
         if sign_receipt:
             body["sign_receipt"] = True
         if dry_run:
@@ -3128,15 +3151,19 @@ class DexmondUnifiedClient:
             req = urllib.request.Request(validated_url, data=data, headers=headers, method=method)
             try:
                 with _NO_REDIRECT_OPENER.open(req, timeout=self.timeout) as resp:  # nosec B310
-                    return json.loads(resp.read().decode("utf-8"))
+                    return json.loads(_read_bounded_bytes(resp, _DEFAULT_MAX_JSON_BYTES).decode("utf-8"))
             except urllib.error.HTTPError as exc:
-                raw = exc.read().decode("utf-8", errors="replace")
+                raw = exc.read(_DEFAULT_MAX_JSON_BYTES + 1).decode("utf-8", errors="replace")
                 try:
                     parsed = json.loads(raw)
                 except Exception:
                     parsed = None
                 if exc.code in (429, 503) and attempt < self.max_retries:
-                    wait_sec = min(5.0, float((parsed or {}).get("retry_after", attempt + 1)))
+                    try:
+                        retry_raw = float((parsed or {}).get("retry_after"))
+                    except (TypeError, ValueError):
+                        retry_raw = float("nan")
+                    wait_sec = min(5.0, retry_raw if (math.isfinite(retry_raw) and retry_raw > 0) else float(attempt + 1))
                     time.sleep(wait_sec)
                     continue
                 msg = (

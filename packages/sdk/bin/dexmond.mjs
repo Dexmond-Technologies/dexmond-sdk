@@ -1243,7 +1243,13 @@ async function runDnssec(rawArgs) {
     throw new Error('Usage: dexmond dnssec <check|benchmark|badge|monitors> [args...] (reads DEXMOND_API_KEY from env only — never CLI flag)');
   }
   for (const tok of rest) {
-    if (tok === '--key' || tok.startsWith('--key=') || tok === '--api-key' || tok.startsWith('--api-key=')) {
+    if (
+      tok === '--key' || tok.startsWith('--key=')
+      || tok === '--api-key' || tok.startsWith('--api-key=')
+      || tok === '--token' || tok.startsWith('--token=')
+      || tok === '--dexmond-key' || tok.startsWith('--dexmond-key=')
+      || tok === '-k'
+    ) {
       throw new Error('API_KEY_FLAG_FORBIDDEN: Set DEXMOND_API_KEY in the environment; never pass API keys via CLI flags.');
     }
   }
@@ -1314,7 +1320,8 @@ async function runDnssec(rawArgs) {
       ...(parsed['--show-domain'] ? { showDomain: true } : {}),
     });
     if (fmt === 'svg') {
-      process.stdout.write(String(res));
+      const svgOut = String(res);
+      process.stdout.write(process.stdout.isTTY ? sanitizeTerminal(svgOut) : svgOut);
       return;
     }
     out(res);

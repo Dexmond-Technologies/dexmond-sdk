@@ -376,7 +376,8 @@ export class DexmondClient {
         }
 
         if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
-          const waitSec = Math.min(5, Number(json?.retry_after || (attempt + 1)));
+          const rawRetry = Number(json?.retry_after);
+          const waitSec = Math.min(5, Number.isFinite(rawRetry) && rawRetry > 0 ? rawRetry : (attempt + 1));
           await new Promise((r) => setTimeout(r, waitSec * 1000));
           continue;
         }

@@ -20,6 +20,11 @@ from dexmond import DexmondAPIError, DexmondClient, DexmondUnifiedClient  # noqa
 from dexmond._url import _validate_dnssec_cohort, _validate_dnssec_domain  # noqa: E402
 
 SYNTH_KEY = "dx_test_dnssec_py_synthetic_key_8a7b6c5d"
+SYNTH_WHSEC = "whsec_" + "abcdef123456"
+SYNTH_SK_LIVE = "sk_live_" + "abcdef123456"
+SYNTH_GHP = "ghp_" + "abcdef123456789012"
+SYNTH_AKIA = "AKIA" + "IOSFODNN7EXAMPLE"
+SYNTH_ASIA = "ASIA" + "IOSFODNN7EXAMPLE"
 
 
 class _State:
@@ -29,6 +34,7 @@ class _State:
         self.echo_key_error = False
         self.redirect_mode = False
         self.oversized_svg = False
+        self.oversized_json = False
 
 
 def _make_handler(state: _State):
@@ -56,7 +62,14 @@ def _make_handler(state: _State):
                 self.end_headers()
                 return
             if state.echo_key_error:
-                self._send_json(401, {"ok": False, "error": "UNAUTHORIZED", "message": f"Bad key {SYNTH_KEY}"})
+                self._send_json(
+                    401,
+                    {
+                        "ok": False,
+                        "error": "UNAUTHORIZED",
+                        "message": f"Bad key {SYNTH_KEY} {SYNTH_WHSEC} {SYNTH_SK_LIVE} {SYNTH_GHP} {SYNTH_AKIA} {SYNTH_ASIA}",
+                    },
+                )
                 return
             if state.force_status is not None:
                 self._send_json(
@@ -92,6 +105,9 @@ def _make_handler(state: _State):
                 )
                 return
             if parsed_url.path == "/v1/dnssec/benchmark" and self.command == "GET":
+                if state.oversized_json:
+                    self._send_json(200, {"ok": True, "pad": "J" * (4 * 1024 * 1024 + 1024)})
+                    return
                 self._send_json(200, {"ok": True, "cohort": (qs.get("cohort") or ["global"])[0]})
                 return
             if parsed_url.path == "/v1/dnssec/badge" and self.command == "GET":
@@ -173,10 +189,11 @@ class DnssecSdkTest(unittest.TestCase):
         self.state.echo_key_error = False
         self.state.redirect_mode = False
         self.state.oversized_svg = False
+        self.state.oversized_json = False
 
     def test_domain_and_cohort_validation(self) -> None:
         self.assertEqual(_validate_dnssec_domain("Example.COM."), "example.com")
-        self.assertEqual(_validate_dnssec_domain("xn--bcher-kva.example"), "xn--bcher-kva.example")
+        self.assertEqual(_validate_dnssec_domain("xn--bcher-kva.de"), "xn--bcher-kva.de")
         self.assertEqual(_validate_dnssec_cohort("EU-Banks_v1.2"), "eu-banks_v1.2")
         for bad in (
             "",
@@ -200,6 +217,24 @@ class DnssecSdkTest(unittest.TestCase):
             "bad-.com",
             "example.com:443",
             "user@example.com",
+            # M-1 reserved/internal TLDs & trailing-dot variants
+            "foo.internal",
+            "foo.internal.",
+            "foo.local",
+            "foo.localdomain",
+            "foo.lan",
+            "foo.arpa",
+            "foo.home",
+            "foo.corp",
+            "foo.intranet",
+            "foo.consul",
+            "foo.svc",
+            "foo.private",
+            "foo.onion",
+            "foo.test",
+            "foo.example",
+            "foo.example.",
+            "foo.invalid",
         ):
             with self.assertRaises(ValueError, msg=f"Should reject {bad!r}"):
                 _validate_dnssec_domain(bad)
@@ -287,17 +322,65 @@ class DnssecSdkTest(unittest.TestCase):
             auth.dnssec.add_monitor("example.com", webhook_url="https://127.0.0.1/a")
         with self.assertRaises(ValueError):
             auth.dnssec.add_monitor("example.com", webhook_url="https://169.254.169.254/latest")
+        # B-1 & M-2 SSRF webhook bypass vectors
+        for bad_wh in (
+            "https://127.0.0.2/hook",
+            "https://0177.0.0.2/hook",
+            "https://0x7f000002/hook",
+            "https://2130706434/hook",
+            "https://[::ffff:127.0.0.1]/hook",
+            "https://[::ffff:7f00:1]/hook",
+            "https://[0:0:0:0:0:0:0:1]/hook",
+            "https://[::0001]/hook",
+            "https://[64:ff9b::1]/hook",
+            "https://[64:ff9b:1::1]/hook",
+            "https://[2002:7f00:1::]/hook",
+            "https://[2001:0::1]/hook",
+            "https://[2001:db8::1]/hook",
+            "https://[fc00::1]/hook",
+            "https://[fe80::1]/hook",
+            "https://[ff02::1]/hook",
+            "https://[::]/hook",
+            "https://[::1]/hook",
+            "https://@hooks.example.com/hook",
+            "https://hooks.example.com:8443/hook",
+            "https://hook.corp/a",
+            "https://hook.onion/a",
+            "https://hook.home/a",
+            "https://hook.localdomain/a",
+            "https://hook.invalid/a",
+            "https://hook.internal/a",
+        ):
+            with self.assertRaises(ValueError, msg=f"Should reject webhook_url {bad_wh!r}"):
+                auth.dnssec.add_monitor("example.com", webhook_url=bad_wh)
+        self.assertTrue(auth.dnssec.add_monitor("example.com", webhook_url="https://hooks.example.com:443/ok")["ok"])
+        # M-4 Authorization header stripped; dispute contact_email & evidence_url validated
+        auth.dnssec.list_monitors(extra_headers={"Authorization": "Bearer should-be-stripped"})
+        self.assertIsNone(self.state.recorded[-1]["headers"].get("authorization"))
+        with self.assertRaises(ValueError):
+            auth.dnssec.submit_dispute({"domain": "example.com", "contact_email": "not-an-email"})
+        with self.assertRaises(ValueError):
+            auth.dnssec.submit_dispute({"domain": "example.com", "evidence_url": "https://127.0.0.2/x"})
+        # L-3 non-string format rejected
+        with self.assertRaises(ValueError):
+            anon.dnssec.badge("example.com", format=["svg"])  # type: ignore[arg-type]
         with self.assertRaises(ValueError):
             auth.dnssec.submit_dispute({"domain": "example.com", "api_key": "smuggled"})
         with self.assertRaises(ValueError):
             anon.dnssec.badge("example.com", format="html")
 
-        # Oversized SVG, redirects, errors & secret redaction
+        # Oversized SVG, oversized JSON, redirects, errors & secret redaction
         self.state.oversized_svg = True
         with self.assertRaises(DexmondAPIError) as ctx:
             anon.dnssec.badge("example.com", format="svg")
         self.assertEqual(ctx.exception.status, 502)
         self.state.oversized_svg = False
+
+        self.state.oversized_json = True
+        with self.assertRaises(DexmondAPIError) as ctx:
+            anon.dnssec.benchmark()
+        self.assertEqual(ctx.exception.status, 502)
+        self.state.oversized_json = False
 
         self.state.redirect_mode = True
         with self.assertRaises(DexmondAPIError) as ctx:
@@ -315,8 +398,16 @@ class DnssecSdkTest(unittest.TestCase):
         self.state.echo_key_error = True
         with self.assertRaises(DexmondAPIError) as ctx:
             auth.dnssec.list_monitors()
-        self.assertNotIn(SYNTH_KEY, str(ctx.exception))
-        self.assertNotIn(SYNTH_KEY, json.dumps(ctx.exception.payload))
+        for leaked in (
+            SYNTH_KEY,
+            SYNTH_WHSEC,
+            SYNTH_SK_LIVE,
+            SYNTH_GHP,
+            SYNTH_AKIA,
+            SYNTH_ASIA,
+        ):
+            self.assertNotIn(leaked, str(ctx.exception))
+            self.assertNotIn(leaked, json.dumps(ctx.exception.payload))
 
 
 if __name__ == "__main__":

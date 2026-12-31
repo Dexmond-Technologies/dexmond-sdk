@@ -496,6 +496,10 @@ function redactErrorText(text, extraSecrets = []) {
     .replace(/\bdx[mk]_(?:live|test)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
     .replace(/\bdx_(?:live|test)_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
     .replace(/\bdxk_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bwhsec_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_WEBHOOK_SECRET]')
+    .replace(/\bsk_live_[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_SECRET_KEY]')
+    .replace(/\bghp_[A-Za-z0-9]{16,}\b/g, '[REDACTED_GITHUB_TOKEN]')
+    .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED_AWS_KEY]')
     .replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '[REDACTED_JWT]');
 }
 
@@ -606,7 +610,18 @@ const DNSSEC_RRTYPE_RE = /^[A-Z0-9]{1,16}$/i;
 const DNSSEC_BADGE_FORMATS = new Set(['svg', 'shields', 'json']);
 const DNSSEC_MAX_PORTFOLIO_DOMAINS = 25;
 const DNSSEC_SVG_MAX_BYTES = 128 * 1024;
+const DEFAULT_MAX_JSON_BYTES = 4 * 1024 * 1024;
 const DNSSEC_EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const BLOCKED_INTERNAL_SUFFIXES = [
+  '.internal', '.local', '.localdomain', '.lan', '.arpa',
+  '.home', '.corp', '.intranet', '.consul', '.svc',
+  '.private', '.onion', '.test', '.example', '.invalid',
+];
+
+function hasBlockedInternalSuffix(hostname) {
+  const raw = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  return BLOCKED_INTERNAL_SUFFIXES.some((s) => raw === s.slice(1) || raw.endsWith(s));
+}
 
 export function validateDnssecDomain(domain) {
   if (typeof domain !== 'string' || !domain) {
@@ -648,10 +663,11 @@ export function validateDnssecDomain(domain) {
     || normalized === 'metadata.google.internal'
     || normalized === 'metadata.goog'
     || normalized.endsWith('.metadata.goog')
+    || hasBlockedInternalSuffix(normalized)
     || !DNSSEC_DOMAIN_RE.test(normalized)
   ) {
     throw new DexmondError(
-      `Invalid DNSSEC domain "${redactErrorText(domain)}": expected a valid FQDN (IP literals, schemes, paths, and metadata hosts rejected).`,
+      `Invalid DNSSEC domain "${redactErrorText(domain)}": expected a valid FQDN (IP literals, schemes, paths, reserved TLDs, and metadata hosts rejected).`,
       {
         status: 400,
         code: 'INVALID_DOMAIN',
@@ -742,15 +758,24 @@ function validateDnssecWebhookUrl(rawUrl) {
       code: 'INVALID_WEBHOOK_URL',
     });
   }
-  if (parsed.username || parsed.password) {
+  const afterScheme = rawUrl.slice(rawUrl.indexOf('://') + 3);
+  const authorityEnd = afterScheme.search(/[/?#]/);
+  const rawAuthority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd);
+  if (rawAuthority.includes('@') || parsed.username || parsed.password) {
     throw new DexmondError('Invalid webhook_url for DNSSEC monitor: embedded URL credentials are forbidden.', {
       status: 400,
       code: 'INVALID_WEBHOOK_URL',
     });
   }
+  if (parsed.port !== '' && parsed.port !== '443') {
+    throw new DexmondError('Invalid webhook_url for DNSSEC monitor: port must be empty or 443.', {
+      status: 400,
+      code: 'INVALID_WEBHOOK_URL',
+    });
+  }
   const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
-  if (!host || isLoopbackHost(host) || isBlockedSsrfHost(host)) {
-    throw new DexmondError('SSRF_BLOCKED: Refusing private, loopback, link-local, or metadata webhook_url host.', {
+  if (!host || isLoopbackHost(host) || hasBlockedInternalSuffix(host) || isBlockedSsrfHost(host)) {
+    throw new DexmondError('SSRF_BLOCKED: Refusing private, loopback, link-local, reserved, or metadata webhook_url host.', {
       status: 400,
       code: 'SSRF_BLOCKED',
     });
@@ -1047,7 +1072,7 @@ function validateHeaderString(value, label) {
   return s;
 }
 
-const RESERVED_AUTH_HEADERS = new Set(['x-dexmond-key', 'x-api-key', 'content-type']);
+const RESERVED_AUTH_HEADERS = new Set(['x-dexmond-key', 'x-api-key', 'authorization', 'content-type']);
 
 function isBlockedIpv4Octets(a, b) {
   if (a === 127) return false;
@@ -1337,12 +1362,12 @@ async function fetchTextWithTimeout(url, init = {}, timeoutMs = 30000, maxBytes 
   }
 }
 
-async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
+async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000, maxBytes = DEFAULT_MAX_JSON_BYTES) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { ...init, redirect: 'error', signal: controller.signal });
-    const text = await res.text();
+    const text = await readBoundedTextResponse(res, maxBytes);
     let json = null;
     try {
       json = JSON.parse(text);
@@ -1352,6 +1377,7 @@ async function fetchJsonWithTimeout(url, init = {}, timeoutMs = 30000) {
     }
     return { res, text, json };
   } catch (err) {
+    if (err instanceof DexmondError) throw err;
     if (String(err?.cause?.message || err?.message || '').toLowerCase().includes('redirect')) {
       throw new DexmondError('REDIRECT_BLOCKED: HTTP redirects are forbidden to prevent SSRF and credential leakage.', {
         status: 0,
@@ -1636,7 +1662,14 @@ export class DexmondUnifiedClient {
 
   async _dnssecBadge(domain, opts = {}) {
     const cleanDomain = validateDnssecDomain(domain);
-    const fmt = String(opts.format ?? 'json').trim().toLowerCase();
+    const rawFormat = opts.format === undefined ? 'json' : opts.format;
+    if (typeof rawFormat !== 'string') {
+      throw new DexmondError('Invalid DNSSEC badge format: must be a string (svg, shields, or json).', {
+        status: 400,
+        code: 'INVALID_BADGE_FORMAT',
+      });
+    }
+    const fmt = rawFormat.trim().toLowerCase();
     if (!DNSSEC_BADGE_FORMATS.has(fmt)) {
       throw new DexmondError(
         `Invalid DNSSEC badge format "${redactErrorText(opts.format)}". Allowed: svg, shields, json.`,
@@ -1713,6 +1746,12 @@ export class DexmondUnifiedClient {
     assertNoStaticServiceAccountOrEmbeddedCreds(payload);
     const body = { ...payload };
     body.domain = validateDnssecDomain(payload.domain);
+    if (payload.contact_email !== undefined && payload.contact_email !== null && payload.contact_email !== '') {
+      body.contact_email = validateDnssecAlertEmail(payload.contact_email);
+    }
+    if (payload.evidence_url !== undefined && payload.evidence_url !== null && payload.evidence_url !== '') {
+      body.evidence_url = validateDnssecWebhookUrl(payload.evidence_url);
+    }
     if (opts.signReceipt === true) body.sign_receipt = true;
     if (opts.dryRun === true) body.dry_run = true;
     const headers = sanitizeExtraHeaders(opts.extraHeaders);
@@ -3191,10 +3230,11 @@ export class DexmondUnifiedClient {
       const secrets = collectHeaderSecrets({}, this.apiKey);
       let json = null;
       try { json = JSON.parse(text); } catch { json = null; }
-      throw new DexmondError(redactErrorText(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, secrets), {
+      const rawMsg = json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`;
+      throw new DexmondError(redactErrorText(scrubSecretValue(rawMsg, this.apiKey), secrets), {
         status: res.status,
         code: json?.error || `http_${res.status}`,
-        payload: redactErrorPayload(json || text, secrets),
+        payload: redactErrorPayload(scrubSecretValue(json || text, this.apiKey), secrets),
       });
     }
     return text;
@@ -3214,10 +3254,11 @@ export class DexmondUnifiedClient {
       this.timeoutMs
     );
     if (!res.ok || (json && json.ok === false)) {
-      throw new DexmondError(redactErrorText(json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`, secrets), {
+      const rawMsg = json?.message || json?.error || `Dexmond Unified API HTTP ${res.status}`;
+      throw new DexmondError(redactErrorText(scrubSecretValue(rawMsg, this.apiKey), secrets), {
         status: res.status,
         code: json?.error || `http_${res.status}`,
-        payload: redactErrorPayload(json || text, secrets),
+        payload: redactErrorPayload(scrubSecretValue(json || text, this.apiKey), secrets),
       });
     }
     return json;
@@ -3263,7 +3304,8 @@ export class DexmondUnifiedClient {
       try {
         const { res, json, text } = await fetchJsonWithTimeout(url, { ...init, headers }, this.timeoutMs);
         if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
-          const waitSec = Math.min(5, Number(json?.retry_after || (attempt + 1)));
+          const rawRetry = Number(json?.retry_after);
+          const waitSec = Math.min(5, Number.isFinite(rawRetry) && rawRetry > 0 ? rawRetry : (attempt + 1));
           await new Promise((r) => setTimeout(r, waitSec * 1000));
           continue;
         }
