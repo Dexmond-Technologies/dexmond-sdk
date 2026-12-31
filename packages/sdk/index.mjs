@@ -26,7 +26,9 @@ export class DexmondClient {
     this.baseUrl = (opts.baseUrl || (typeof process !== 'undefined' ? process.env.DEXMOND_API_BASE : '') || 'https://dexmond.com').replace(/\/+$/, '');
     this.unifiedBaseUrl = (
       opts.unifiedBaseUrl
-      || (typeof process !== 'undefined' ? process.env.DEXMOND_UNIFIED_API_BASE : '')
+      || (typeof process !== 'undefined'
+        ? (process.env.DEXMOND_UNIFIED_API_BASE || process.env.DEXMOND_UNIFIED_API_URL)
+        : '')
       || DEFAULT_UNIFIED_BASE_URL
     ).replace(/\/+$/, '');
     this.timeoutMs = opts.timeoutMs ?? 30000;
@@ -84,6 +86,17 @@ export class DexmondClient {
       validate: (provider, params = {}, opts = {}) => this.validateConnector(provider, params, opts),
       execute: (provider, params = {}, opts = {}) => this.executeConnector(provider, params, opts),
       verifyWebhook: (provider, params = {}, opts = {}) => this.verifyConnectorWebhook(provider, params, opts),
+    };
+
+    this.dnssec = {
+      check: (domain, reqOpts = {}) => this.unified(reqOpts).dnssec.check(domain, reqOpts),
+      portfolio: (domains, reqOpts = {}) => this.unified(reqOpts).dnssec.portfolio(domains, reqOpts),
+      benchmark: (cohortId, reqOpts = {}) => this.unified(reqOpts).dnssec.benchmark(cohortId),
+      badge: (domain, reqOpts = {}) => this.unified(reqOpts).dnssec.badge(domain, reqOpts),
+      listMonitors: (reqOpts = {}) => this.unified(reqOpts).dnssec.listMonitors(reqOpts),
+      addMonitor: (domain, reqOpts = {}) => this.unified(reqOpts).dnssec.addMonitor(domain, reqOpts),
+      removeMonitor: (domain, reqOpts = {}) => this.unified(reqOpts).dnssec.removeMonitor(domain, reqOpts),
+      submitDispute: (payload, reqOpts = {}) => this.unified(reqOpts).dnssec.submitDispute(payload, reqOpts),
     };
 
     this.law = {
@@ -363,7 +376,8 @@ export class DexmondClient {
         }
 
         if ((res.status === 429 || res.status === 503) && attempt < this.maxRetries) {
-          const waitSec = Math.min(5, Number(json?.retry_after || (attempt + 1)));
+          const rawRetry = Number(json?.retry_after);
+          const waitSec = Math.min(5, Number.isFinite(rawRetry) && rawRetry > 0 ? rawRetry : (attempt + 1));
           await new Promise((r) => setTimeout(r, waitSec * 1000));
           continue;
         }
@@ -394,6 +408,10 @@ export {
   GOOGLE_VERTEX_EU_LOCATIONS,
   CLOUDCUT_SCAN_ID_RE,
   CONNECTOR_PROVIDER_RE,
+  DNSSEC_DOMAIN_RE,
+  DNSSEC_COHORT_RE,
+  validateDnssecDomain,
+  validateDnssecCohort,
   DexmondUnifiedClient,
   discoverModules,
   fetchTools,

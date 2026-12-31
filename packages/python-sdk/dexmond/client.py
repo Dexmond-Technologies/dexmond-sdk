@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import secrets
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Union
 
 from ._url import _validate_http_url
 from .errors import DexmondAPIError
@@ -165,6 +166,35 @@ class _ClientConnectorsAPI:
         return self._client.verify_connector_webhook(provider, **kwargs)
 
 
+class _ClientDnssecAPI:
+    def __init__(self, client: "DexmondClient") -> None:
+        self._client = client
+
+    def check(self, domain: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.unified().dnssec.check(domain, **kwargs)
+
+    def portfolio(self, domains: Sequence[str], **kwargs: Any) -> Dict[str, Any]:
+        return self._client.unified().dnssec.portfolio(domains, **kwargs)
+
+    def benchmark(self, cohort_id: Optional[str] = None) -> Dict[str, Any]:
+        return self._client.unified().dnssec.benchmark(cohort_id)
+
+    def badge(self, domain: str, **kwargs: Any) -> Union[str, Dict[str, Any]]:
+        return self._client.unified().dnssec.badge(domain, **kwargs)
+
+    def list_monitors(self, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.unified().dnssec.list_monitors(**kwargs)
+
+    def add_monitor(self, domain: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.unified().dnssec.add_monitor(domain, **kwargs)
+
+    def remove_monitor(self, domain: str, **kwargs: Any) -> Dict[str, Any]:
+        return self._client.unified().dnssec.remove_monitor(domain, **kwargs)
+
+    def submit_dispute(self, payload: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
+        return self._client.unified().dnssec.submit_dispute(payload, **kwargs)
+
+
 class DexmondClient:
     """Zero-dependency client for https://dexmond.com/api/v1/commerce.php."""
 
@@ -181,7 +211,12 @@ class DexmondClient:
             (base_url or os.environ.get("DEXMOND_API_BASE") or "https://dexmond.com").rstrip("/")
         )
         self.unified_base_url = _validate_http_url(
-            (unified_base_url or os.environ.get("DEXMOND_UNIFIED_API_BASE") or DEFAULT_UNIFIED_BASE_URL).rstrip("/")
+            (
+                unified_base_url
+                or os.environ.get("DEXMOND_UNIFIED_API_BASE")
+                or os.environ.get("DEXMOND_UNIFIED_API_URL")
+                or DEFAULT_UNIFIED_BASE_URL
+            ).rstrip("/")
         )
         self.timeout = timeout
         self.max_retries = max_retries
@@ -191,6 +226,7 @@ class DexmondClient:
         self.mie = MieAPI(self, "mie")
         self.cloudcut = _ClientCloudcutAPI(self)
         self.connectors = _ClientConnectorsAPI(self)
+        self.dnssec = _ClientDnssecAPI(self)
 
     def status(self) -> Dict[str, Any]:
         url = _validate_http_url(f"{self.base_url}/api/status.php")
@@ -454,7 +490,11 @@ class DexmondClient:
                 except Exception:
                     parsed = None
                 if exc.code in (429, 503) and attempt < self.max_retries:
-                    wait = min(5.0, float((parsed or {}).get("retry_after", attempt + 1)))
+                    try:
+                        retry_raw = float((parsed or {}).get("retry_after"))
+                    except (TypeError, ValueError):
+                        retry_raw = float("nan")
+                    wait = min(5.0, retry_raw if (math.isfinite(retry_raw) and retry_raw > 0) else float(attempt + 1))
                     time.sleep(wait)
                     continue
                 msg = (parsed or {}).get("error") if isinstance(parsed, dict) else f"Dexmond API HTTP {exc.code}"

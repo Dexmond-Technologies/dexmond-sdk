@@ -73,8 +73,9 @@ jobs:
           node scripts/test_cloudcut_v2.mjs
           node scripts/test_cloudcut_b7114_security.mjs
           node scripts/test_cloudcut_and_ops_v14.mjs
+          node scripts/test_dnssec_sdk_mcp.mjs
 
-      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (79 tools incl. all 47 live Unified API tools, CloudCut v2 & 4 Google M4 tools, 4 prompts, 3 resources)
+      - name: Verify @dexmond/mcp-server & live stdio JSON-RPC 2.0 handshake (85 tools incl. all 47 live Unified API tools, CloudCut v2, 4 Google M4 tools & 6 DNSSEC Guardian tools, 4 prompts, 3 resources)
         run: |
           node --check packages/mcp-server/index.mjs
           (cd packages/mcp-server && npm pack --dry-run)
@@ -135,6 +136,7 @@ jobs:
           python scripts/test_cloudcut_v2.py
           python scripts/test_cloudcut_b7114_security.py
           python scripts/test_cloudcut_and_ops_v14.py
+          python scripts/test_dnssec_sdk.py
           cd packages/python-sdk
           python -m pip install --upgrade pip build twine
           python -m build
